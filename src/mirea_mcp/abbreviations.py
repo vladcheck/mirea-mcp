@@ -14,8 +14,8 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-# Package root = parent of the mirea_mcp/ package directory.
-_PKG_ROOT = Path(__file__).resolve().parent.parent
+# Repo root = two levels above the mirea_mcp/ package directory.
+_PKG_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_CACHE = _PKG_ROOT / ".cache" / "abbreviations.json"
 DEFAULT_LOG_DIR = _PKG_ROOT / ".logs"
 

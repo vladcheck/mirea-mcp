@@ -22,15 +22,21 @@ cp .env.example .env
 
 ## Запуск и регистрация
 
-Пример записи в `.omp/mcp.json` (формат oh-my-pi mcp-schema):
+Запись в `.mcp.json` в корне рабочего репозитория (тот же формат принимают
+`.omp/mcp.json` и `~/.omp/agent/mcp.json`, см. mcp-schema):
 
 ```json
 {
-  "mirea": {
-    "type": "stdio",
-    "command": "uv",
-    "args": ["run", "--project", "/абсолютный/путь/mirea-mcp", "mirea-mcp"],
-    "timeout": 30000
+  "mcpServers": {
+    "mirea": {
+      "type": "stdio",
+      "command": "${HOME}/.local/bin/uv",
+      "args": ["run", "--project", "/абсолютный/путь/mirea-mcp", "mirea-mcp"],
+      "env": {
+        "PATH": "${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+      },
+      "timeout": 30000
+    }
   }
 }
 ```
