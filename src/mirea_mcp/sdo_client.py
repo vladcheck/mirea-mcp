@@ -158,20 +158,32 @@ class SdoClient:
         state.save(st)
 
     def _restore_session(self) -> bool:
-        """Восстановить ранее сохранённую Moodle-сессию из state, если она жива."""
+        """Восстановить ранее сохранённую Moodle-сессию из state, если она жива.
+
+        Мёртвая сессия не оставляет следов в jar: протухшие куки (и всё, что
+        наставили редиректы проверки) вычищаются, иначе отравленный jar
+        ломает последующий OIDC-проезд.
+        """
         sdo = state.load().get("sdo") or {}
         jar = sdo.get("cookies") or []
-        if not jar:
-            return False
-        self._seed_cookies(jar, mirea_only=False)
         mode = sdo.get("mode")
-        if mode != "oidc":
+        if not jar or mode != "oidc":
             # legacy-режим "browser" (локальная форма с паролем) удалён — пере-auth через OIDC
             return False
+        snapshot = [
+            (c.name, c.value, c.domain, c.path) for c in self._http.cookies.jar
+        ]
+        self._seed_cookies(jar, mirea_only=False)
         if self._session_valid():
             self._mode = mode
             self._extract_sesskey()
             return True
+        # Вернуть jar к исходному состоянию: мёртвый MoodleSession не должен
+        # поехать в /auth/oidc/ — сервер видит «существующую» сессию и
+        # отвечает отказом/редиректом на вход вместо логина.
+        self._http.cookies.clear()
+        for name, value, domain, path in snapshot:
+            self._http.cookies.set(name, value, domain=domain, path=path)
         return False
 
     def _session_valid(self) -> bool:
