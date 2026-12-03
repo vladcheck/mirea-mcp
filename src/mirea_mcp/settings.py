@@ -34,11 +34,10 @@ load_dotenv(find_dotenv(usecwd=True), override=False)
 
 SERVICE = "mirea-mcp"
 
-# Имя пользователя (account) в keychain, когда email ещё не разрешён:
-# без email нельзя построить персональный ключ, поэтому пароль кладётся
-# под нейтральным service-именем и переезжает при set_email повторным
-# set_password (CLI делает это сам).
-KEYCHAIN_FALLBACK_USER = "mirea-mcp"
+# Единственный account, под которым пароль живёт в keychain. Email не
+# участвует в ключе: он меняется, а пароль — нет. Легаси-записи (под
+# старым нейтральным именем или под email) мигрируются лениво при чтении.
+KEYCHAIN_USER = "mirea-mcp"
 
 CONFIG_DIR = Path(platformdirs.user_config_dir(SERVICE))
 CONFIG_FILE: Path = CONFIG_DIR / "config.toml"
@@ -147,19 +146,32 @@ def _keyring_usable() -> bool:
         return False
 
 
-def _keyring_username() -> str:
-    """Ключ пароля в keychain = разрешённый email, иначе нейтральное имя."""
+def _legacy_keyring_usernames() -> list[str]:
+    """Аккаунты, под которыми пароль мог быть записан старыми версиями."""
     email = get_email()
-    return email.value if email else KEYCHAIN_FALLBACK_USER
+    return [email.value] if email is not None else []
 
 
 def _keyring_get() -> str | None:
     if not _keyring_usable():
         return None
     try:
-        return keyring.get_password(SERVICE, _keyring_username())
+        current = keyring.get_password(SERVICE, KEYCHAIN_USER)
+        if current is not None:
+            return current
+        # Ленивая миграция легаси-записей (email-ключ или старый fallback).
+        for legacy in _legacy_keyring_usernames():
+            value = keyring.get_password(SERVICE, legacy)
+            if value is not None:
+                keyring.set_password(SERVICE, KEYCHAIN_USER, value)
+                try:
+                    keyring.delete_password(SERVICE, legacy)
+                except keyring.errors.KeyringError:
+                    pass  # запись-сирота лучше потери пароля
+                return value
     except keyring.errors.KeyringError:
         return None
+    return None
 
 
 # ------------------------------------------------------------------- API
@@ -202,7 +214,13 @@ def set_password(value: str) -> None:
     """Сохранить пароль: keychain, при сбое/отсутствии бэкенда — config.toml."""
     if _keyring_usable():
         try:
-            keyring.set_password(SERVICE, _keyring_username(), value)
+            # Подчистить легаси-ключи, чтобы не оставлять сирот в keychain.
+            for legacy in _legacy_keyring_usernames():
+                try:
+                    keyring.delete_password(SERVICE, legacy)
+                except keyring.errors.KeyringError:
+                    pass
+            keyring.set_password(SERVICE, KEYCHAIN_USER, value)
             return
         except keyring.errors.KeyringError:
             pass  # fallback в файл ниже
@@ -216,10 +234,11 @@ def unset_email() -> None:
 def unset_password() -> None:
     """Удалить пароль и из keychain, и из config.toml."""
     if _keyring_usable():
-        try:
-            keyring.delete_password(SERVICE, _keyring_username())
-        except keyring.errors.KeyringError:
-            pass  # не задан или другой бэкенд — файл всё равно чистим
+        for username in [KEYCHAIN_USER, *_legacy_keyring_usernames()]:
+            try:
+                keyring.delete_password(SERVICE, username)
+            except keyring.errors.KeyringError:
+                pass  # не задан или другой бэкенд — файл всё равно чистим
     _del_credential("password")
 
 
