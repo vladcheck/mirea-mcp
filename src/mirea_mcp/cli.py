@@ -107,10 +107,18 @@ def config_set(
         bool, typer.Option("--password", help="Prompt for the password (hidden).")
     ] = False,
 ) -> None:
+    email_given = email is not None
+    if password and not email_given:
+        # --password alone: hidden prompt only, email untouched.
+        pwd = typer.prompt("Password", hide_input=True)
+        settings.set_password(pwd)
+        typer.echo("Password stored.")
+        return
     if email is None:
         email = typer.prompt("Email")
     settings.set_email(email)
-    if password:
+    if password or not email_given:
+        # --password given, or bare `config set` (setup-like): hidden password round.
         pwd = typer.prompt("Password", hide_input=True)
         settings.set_password(pwd)
         typer.echo("Email and password stored.")
