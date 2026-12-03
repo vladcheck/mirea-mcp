@@ -3,8 +3,8 @@ import time
 
 from fastmcp import FastMCP
 
-from .. import state
-from ..config import BRS_FILE, LOGIN, PASSWORD, SDO_TOKEN_OVERRIDE, STATE_FILE
+from .. import config, state
+from ..config import BRS_FILE, SDO_TOKEN_OVERRIDE, STATE_FILE
 
 
 def register(mcp: FastMCP) -> None:
@@ -21,7 +21,9 @@ def register(mcp: FastMCP) -> None:
         sdo = st.get("sdo") or {}
         saved_at = pulse.get("saved_at")
         return {
-            "credentials_configured": bool(LOGIN and PASSWORD),
+            "credentials_configured": bool(
+                config.get_login() and config.get_password()
+            ),
             "pulse": {
                 "session_saved": bool(pulse),
                 "saved_at": saved_at,
