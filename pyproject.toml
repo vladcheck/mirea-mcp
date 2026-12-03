@@ -9,8 +9,24 @@ dependencies = [
     "httpx>=0.27",
     "beautifulsoup4>=4.12",
     "python-dotenv>=1.0",
-    "flake8>=7.5.0",
+    "typer>=0.12",
+    "keyring>=25.0",
+    "platformdirs>=4.0",
 ]
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+readme = "README.md"
+authors = [{ name = "Vladimir Valekzhanin", email = "valdemarcheck@yandex.ru" }]
+classifiers = [
+    "Environment :: Console",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/vladcheck/mirea-mcp"
+Repository = "https://github.com/vladcheck/mirea-mcp"
 
 [dependency-groups]
 dev = [
@@ -33,7 +49,7 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 88
 # Assume a modern Python version for rule targeting
-target-version = "py310"
+target-version = "py312"
 extend-exclude = [
     ".git",
     "__pycache__",
