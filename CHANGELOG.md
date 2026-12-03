@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/vladcheck/mirea-mcp/compare/v0.2.0...v0.2.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **ci:** build distributions before PyPI publish in release workflow ([ba910de](https://github.com/vladcheck/mirea-mcp/commit/ba910de69e49de3dd142a59e444b5c3d389dcab5))
+* **settings:** constant keychain account with legacy-entry migration ([4314960](https://github.com/vladcheck/mirea-mcp/commit/4314960a5007c7e3eba14c2e1e5f1d7c4311f004))
+
 ## [0.2.0](https://github.com/vladcheck/mirea-mcp/compare/v0.1.1...v0.2.0) (2026-12-03)
 
 
