@@ -31,6 +31,7 @@ Repository = "https://github.com/vladcheck/mirea-mcp"
 [dependency-groups]
 dev = [
     "pytest>=8.0",
+    "pytest-cov>=7.0",
 ]
 
 [project.scripts]
