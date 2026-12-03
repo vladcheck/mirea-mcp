@@ -34,7 +34,7 @@ dev = [
 ]
 
 [project.scripts]
-mirea-mcp = "mirea_mcp.server:main"
+mirea-mcp = "mirea_mcp.cli:main"
 
 [build-system]
 requires = ["hatchling"]
