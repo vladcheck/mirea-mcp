@@ -11,38 +11,47 @@ MCP-сервер, дающий агентам доступ к данным РТ�
 ## Установка
 
 ```bash
-cd mirea-mcp
-uv sync
-cp .env.example .env
+uv tool install mirea-mcp
+# или
+pipx install mirea-mcp
 ```
 
-Заполнить в `.env`:
-
-- `MIREA_LOGIN` / `MIREA_PASSWORD` — SSO-аккаунт `@edu.mirea.ru`.
-
-## Запуск и регистрация
-
-Запись в `.mcp.json` в корне рабочего репозитория (тот же формат принимают
-`.omp/mcp.json` и `~/.omp/agent/mcp.json`, см. mcp-schema):
+## Регистрация в MCP-клиенте
 
 ```json
 {
   "mcpServers": {
     "mirea": {
       "type": "stdio",
-      "command": "${HOME}/.local/bin/uv",
-      "args": ["run", "--project", "/абсолютный/путь/mirea-mcp", "mirea-mcp"],
-      "env": {
-        "PATH": "${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-      },
+      "command": "mirea-mcp",
+      "args": ["serve"],
       "timeout": 30000
     }
   }
 }
 ```
 
-Важно: MCP-серверы монтируются при старте сессии omp. После правки конфига
-нужна новая сессия, запущенная из корня репозитория.
+## Команды
+
+| Команда                              | Что делает                                                        |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| `mirea-mcp serve`                    | Запуск MCP-сервера (stdio)                                        |
+| `mirea-mcp serve --http [host:]port` | HTTP-транспорт (streamable HTTP)                                  |
+| `mirea-mcp setup`                    | Настройка email + пароля                                          |
+| `mirea-mcp config set --email`       | Сохранить email                                                   |
+| `mirea-mcp config set --password`    | Сохранить пароль (всегда скрытым вводом, никогда не в аргументах) |
+| `mirea-mcp config`                   | Показывает значения и откуда они взяты (env / keychain / файл)    |
+| `mirea-mcp config unset`             | Удалить сохранённые значения                                      |
+| `mirea-mcp --version`                | Версия                                                            |
+
+## Хранение данных
+
+- Пароль — в системном keychain (macOS Keychain / Windows Credential Manager /
+  Secret Service); если keychain недоступен (headless Linux) — в файле с
+  правами 0600.
+- Остальные настройки — `config.toml` в системной папке конфигов (platformdirs).
+- Переменные окружения `MIREA_LOGIN` / `MIREA_PASSWORD` имеют приоритет
+  над сохранёнными значениями (порядок: env → keychain → файл).
 
 ## Инструменты
 
@@ -173,3 +182,15 @@ cp .env.example .env
   машины, не с сервера/CI.
 - MCP никогда не отправляет пароль в Moodle (локальная auth отключена вузом и
   ведёт к блокировке аккаунта); вход в СДО — OIDC на SSO-сессии Пульса.
+
+## Разработка
+
+```bash
+git clone https://github.com/vladcheck/mirea-mcp
+cd mirea-mcp
+uv sync
+cp .env.example .env
+uv run mirea-mcp serve
+```
+
+В `.env` заполнить `MIREA_LOGIN` / `MIREA_PASSWORD` — SSO-аккаунт `@edu.mirea.ru`.
