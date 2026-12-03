@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/vladcheck/mirea-mcp/compare/v0.1.1...v0.2.0) (2026-12-03)
+
+
+### Features
+
+* **cli:** typer shell — serve, setup, config with hidden password input ([bbc07d0](https://github.com/vladcheck/mirea-mcp/commit/bbc07d0eee76fe31c7ffc5ac3890cee74872f0e0))
+* **config:** provenance-tracking credential resolver with install-safe paths ([d39a4dd](https://github.com/vladcheck/mirea-mcp/commit/d39a4dd030518f5103f97fd518bb11ab30c9d5a2))
+
+
+### Bug Fixes
+
+* **cli:** config set --password must not prompt for email ([18e4e0c](https://github.com/vladcheck/mirea-mcp/commit/18e4e0c7fad50a2745466e0c8a1a6beceb5f677b))
+
 ## [0.1.1](https://github.com/vladcheck/mirea-mcp/compare/v0.1.0...v0.1.1) (2026-12-03)
 
 
