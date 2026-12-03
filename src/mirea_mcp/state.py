@@ -31,6 +31,7 @@ def load() -> dict:
 
 
 def save(state: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(STATE_DIR, 0o700)
     fd, tmp = tempfile.mkstemp(dir=STATE_DIR, suffix=".tmp")
     try:
@@ -61,6 +62,7 @@ def load_draft_pins() -> dict:
 
 def save_draft_pins(pins: dict) -> None:
     """Атомарно записать пины черновиков (каталог 0700, файл 0600)."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(STATE_DIR, 0o700)
     fd, tmp = tempfile.mkstemp(dir=STATE_DIR, suffix=".tmp")
     try:

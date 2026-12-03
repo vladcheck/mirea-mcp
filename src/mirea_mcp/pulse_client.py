@@ -24,8 +24,7 @@ from pymirea.pulse_session import (
     pulse_session_needs_login,
 )
 
-from . import state
-from .config import LOGIN, PASSWORD
+from . import config, state
 from .models import (
     AttendanceMark,
     CredentialsMissing,
@@ -173,14 +172,16 @@ class PulseClient:
         """
         global _pending_challenge
         _ensure_pymirea_configured()
-        if not LOGIN or not PASSWORD:
+        login = config.get_login()
+        password = config.get_password()
+        if not login or not password:
             raise CredentialsMissing(
-                "Не заданы MIREA_LOGIN / MIREA_PASSWORD",
-                hint="заполните mirea-mcp/.env (см. .env.example)",
+                "Не заданы учётные данные",
+                hint="выполните mirea-mcp setup или задайте MIREA_LOGIN / MIREA_PASSWORD",
             )
         auth = pymirea.MireaAuth()
         try:
-            result = await auth.login(LOGIN, PASSWORD)
+            result = await auth.login(login.value, password.value)
         finally:
             try:
                 await auth.close()
@@ -199,7 +200,7 @@ class PulseClient:
         if not result.success or not result.cookies:
             raise MireaMcpError(
                 result.message or "Не удалось войти в Пульс",
-                hint="проверьте MIREA_LOGIN / MIREA_PASSWORD в .env",
+                hint="проверьте учётные данные: mirea-mcp config set",
             )
         _pending_challenge = None
         _clear_challenge()

@@ -14,10 +14,11 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-# Repo root = two levels above the mirea_mcp/ package directory.
-_PKG_ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_CACHE = _PKG_ROOT / ".cache" / "abbreviations.json"
-DEFAULT_LOG_DIR = _PKG_ROOT / ".logs"
+import platformdirs
+
+# Каталоги кэша/логов — платформенные (platformdirs), работают и из wheel.
+DEFAULT_CACHE = Path(platformdirs.user_cache_dir("mirea-mcp")) / "abbreviations.json"
+DEFAULT_LOG_DIR = Path(platformdirs.user_log_dir("mirea-mcp"))
 
 # Bump when derive() semantics change; stale caches with a mismatched
 # "algo" field are re-derived even if the source_hash is unchanged.
