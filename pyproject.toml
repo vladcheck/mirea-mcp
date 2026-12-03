@@ -2,7 +2,7 @@
 name = "mirea-mcp"
 version = "0.1.0"
 description = "MCP-сервер для данных РТУ МИРЭА: СДО (Moodle) и Пульс (pulse.mirea.ru)"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=2.0",
     "pymirea>=0.5.1",
