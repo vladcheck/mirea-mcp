@@ -124,15 +124,59 @@ def test_provenance_origins(cfg):
     assert settings.get_email().source == Source.FILE
 
 
-def test_keyring_username_uses_resolved_email(cfg):
+def test_password_stored_under_constant_key_even_with_email(cfg):
     settings.set_email("user@edu.mirea.ru")
     settings.set_password("p")
-    assert "set:mirea-mcp:user@edu.mirea.ru" in cfg["calls"]
+    assert "set:mirea-mcp:mirea-mcp" in cfg["calls"]
+    assert not any(c.startswith("set:mirea-mcp:user@") for c in cfg["calls"])
 
 
 def test_keyring_username_fallback_without_email(cfg):
     settings.set_password("p")
     assert "set:mirea-mcp:mirea-mcp" in cfg["calls"]
+
+
+# ------------------------------------------------------------ legacy migration
+
+
+def test_legacy_email_keyed_entry_migrates_on_read(cfg):
+    # Староверская запись: пароль лежит под email-ключом.
+    cfg["store"][("mirea-mcp", "old@edu.mirea.ru")] = "legacy-pass"
+    settings.set_email("old@edu.mirea.ru")
+    r = settings.get_password()
+    assert r == Resolved("legacy-pass", Source.KEYCHAIN, "")
+    # Мигрировано под константный ключ, легаси-запись удалена.
+    assert cfg["store"].get(("mirea-mcp", settings.KEYCHAIN_USER)) == "legacy-pass"
+    assert ("mirea-mcp", "old@edu.mirea.ru") not in cfg["store"]
+
+
+def test_password_survives_set_email_change(cfg):
+    settings.set_password("before-email")
+    settings.set_email("new@edu.mirea.ru")
+    r = settings.get_password()
+    assert r == Resolved("before-email", Source.KEYCHAIN, "")
+    assert ("mirea-mcp", "new@edu.mirea.ru") not in cfg["store"]
+
+
+def test_email_change_with_old_email_keyed_entry_needs_re_set(cfg):
+    # Пароль под ключом ПРЕДЫДУЩЕГО email найти нельзя (мы не храним историю
+    # email); это цена легаси-схемы. Новой set_password пере-кладёт под
+    # константный ключ.
+    settings.set_email("first@edu.mirea.ru")
+    cfg["store"][("mirea-mcp", "first@edu.mirea.ru")] = "pw-old-key"
+    settings.set_email("second@edu.mirea.ru")
+    assert settings.get_password() is None
+    settings.set_password("pw-new")
+    assert settings.get_password() == Resolved("pw-new", Source.KEYCHAIN, "")
+
+
+def test_unset_password_removes_constant_and_legacy_orphans(cfg):
+    settings.set_email("user@edu.mirea.ru")
+    cfg["store"][("mirea-mcp", settings.KEYCHAIN_USER)] = "pw"
+    cfg["store"][("mirea-mcp", "user@edu.mirea.ru")] = "orphan"
+    settings.unset_password()
+    assert cfg["store"] == {}
+    assert settings.get_password() is None
 
 
 # ------------------------------------------------------------ set / unset
