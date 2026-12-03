@@ -155,6 +155,55 @@ def test_config_set_password_hidden_prompt(monkeypatch: pytest.MonkeyPatch) -> N
     assert "secret" not in result.output
 
 
+def test_config_set_password_alone_never_touches_email(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        cli.settings, "set_email", lambda v: calls.append(("email", v))
+    )
+    monkeypatch.setattr(
+        cli.settings, "set_password", lambda v: calls.append(("password", v))
+    )
+    monkeypatch.setattr(cli.settings, "get_email", lambda: None)
+    result = runner.invoke(cli.app, ["config", "set", "--password"], input="pw1\n")
+    assert result.exit_code == 0
+    assert calls == [("password", "pw1")]
+    assert "pw1" not in result.output
+    assert cli.settings.get_email() is None
+
+
+def test_config_set_email_alone_never_touches_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        cli.settings, "set_email", lambda v: calls.append(("email", v))
+    )
+    monkeypatch.setattr(
+        cli.settings, "set_password", lambda v: calls.append(("password", v))
+    )
+    result = runner.invoke(cli.app, ["config", "set", "--email", "x@y.z"])
+    assert result.exit_code == 0
+    assert calls == [("email", "x@y.z")]
+
+
+def test_config_set_bare_prompts_both_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        cli.settings, "set_email", lambda v: calls.append(("email", v))
+    )
+    monkeypatch.setattr(
+        cli.settings, "set_password", lambda v: calls.append(("password", v))
+    )
+    monkeypatch.setattr(cli.settings, "get_email", lambda: None)
+    result = runner.invoke(cli.app, ["config", "set"], input="x@y.z\npw2\n")
+    assert result.exit_code == 0
+    assert calls == [("email", "x@y.z"), ("password", "pw2")]
+
+
 # --- config unset ---------------------------------------------------------
 
 
