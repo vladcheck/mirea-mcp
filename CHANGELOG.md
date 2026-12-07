@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/vladcheck/mirea-mcp/compare/v0.2.1...v0.2.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ci:** docs-only PRs must still satisfy required checks ([4016b5d](https://github.com/vladcheck/mirea-mcp/commit/4016b5d115f86d8a4830301256a890dd12fcd554))
+
 ## [0.2.1](https://github.com/vladcheck/mirea-mcp/compare/v0.2.0...v0.2.1) (2026-12-03)
 
 
