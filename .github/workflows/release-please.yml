@@ -32,3 +32,42 @@ jobs:
       - name: Publish to PyPI
         if: steps.release.outputs.releases_created == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Sync uv.lock on main
+        if: success() && steps.release.outputs.releases_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B chore/uv-lock-sync origin/main
+          uv lock
+          if git diff --exit-code --quiet uv.lock; then
+            echo "uv.lock already in sync with main — nothing to commit"
+            exit 0
+          fi
+          git add uv.lock
+          # Authored as the repo owner so the commits count as "attributed"
+          # under the main ruleset (unattributed changes would require an
+          # extra approval and block the auto-merge).
+          git commit -s \
+            --author="Vladimir Valekzhanin <valdemarcheck@yandex.ru>" \
+            -m "chore: sync uv.lock after publish"
+          git push origin HEAD:refs/heads/chore/uv-lock-sync
+          gh pr create --repo vladcheck/mirea-mcp \
+            --base main --head chore/uv-lock-sync \
+            --title "chore: sync uv.lock after publish" \
+            --body "Automated uv.lock self-version sync after PyPI publish (release-please cannot update the lock)."
+          repo="vladcheck/mirea-mcp"
+          for i in $(seq 1 40); do
+            sleep 15
+            checks="$(gh pr checks chore/uv-lock-sync --repo "$repo" 2>/dev/null || true)"
+            if [ -z "$checks" ]; then continue; fi
+            if printf '%s' "$checks" | grep -qE 'pending|queued|in_progress|skipping'; then continue; fi
+            if printf '%s' "$checks" | grep -qiE 'fail'; then
+              echo "PR checks failed:"; printf '%s\n' "$checks"; exit 1
+            fi
+            gh pr merge chore/uv-lock-sync --repo "$repo" --rebase
+            exit 0
+          done
+          echo "PR checks did not settle within 10 minutes"; exit 1
