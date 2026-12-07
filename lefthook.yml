@@ -8,3 +8,14 @@ pre-commit:
     - name: test
       run: pytest
       glob: ["tests/**/*.py"]
+
+commit-msg:
+  commands:
+    block-ci-release-type:
+      run: |
+        msg="$(head -1 "{1}")"
+        if printf '%s' "$msg" | grep -qE '^(feat|fix|perf)\(ci\)(!)?:( )?'; then
+          echo "✖ CI-only changes must use type 'ci:' — '$msg' would trigger a release PR for something end users never see." >&2
+          echo "  Use: ci: <description>" >&2
+          exit 1
+        fi
