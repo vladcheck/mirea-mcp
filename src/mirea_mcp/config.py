@@ -12,7 +12,7 @@ from pathlib import Path
 import platformdirs
 
 from . import settings
-from .settings import Resolved, Source  # re-export для потребителей
+from .settings import Resolved, Source, downloads_dir  # re-export для потребителей
 
 __all__ = [
     "BRS_FILE",
@@ -23,6 +23,7 @@ __all__ = [
     "STATE_FILE",
     "Resolved",
     "Source",
+    "downloads_dir",
     "get_login",
     "get_password",
     "is_configured",

@@ -3,6 +3,7 @@
 
 import os
 import stat
+from pathlib import Path
 
 import keyring.errors
 import pytest
@@ -16,7 +17,7 @@ def cfg(tmp_path, monkeypatch):
     """config.toml в tmp; env и keychain изолированы."""
     monkeypatch.setattr(settings, "CONFIG_FILE", tmp_path / "config.toml")
     monkeypatch.setattr(settings, "CONFIG_DIR", tmp_path)
-    for var in ("MIREA_LOGIN", "MIREA_PASSWORD", "MIREA_STATE_DIR"):
+    for var in ("MIREA_LOGIN", "MIREA_PASSWORD", "MIREA_STATE_DIR", "MIREA_DOWNLOADS_DIR"):
         monkeypatch.delenv(var, raising=False)
     store: dict[tuple[str, str], str] = {}
     calls: list[str] = []
@@ -240,3 +241,44 @@ def test_env_alone_is_configured(cfg, monkeypatch):
     monkeypatch.setenv("MIREA_PASSWORD", "env-pass")
     assert settings.is_configured()
     assert os.environ["MIREA_PASSWORD"] == "env-pass"
+
+
+# ------------------------------------------------------------ downloads_dir
+
+
+def test_downloads_dir_env_beats_file(cfg, monkeypatch):
+    settings.set_downloads_dir("/tmp/from-file")
+    monkeypatch.setenv("MIREA_DOWNLOADS_DIR", "/tmp/from-env")
+    r = settings.get_downloads_dir()
+    assert r == Resolved("/tmp/from-env", Source.ENV, "MIREA_DOWNLOADS_DIR")
+
+
+def test_downloads_dir_from_file_when_no_env(cfg, monkeypatch):
+    monkeypatch.delenv("MIREA_DOWNLOADS_DIR", raising=False)
+    settings.set_downloads_dir("/tmp/from-file")
+    r = settings.get_downloads_dir()
+    assert r == Resolved("/tmp/from-file", Source.FILE, str(settings.CONFIG_FILE))
+    assert settings.downloads_dir() == Path("/tmp/from-file")
+
+
+def test_downloads_dir_default(cfg, monkeypatch):
+    monkeypatch.delenv("MIREA_DOWNLOADS_DIR", raising=False)
+    r = settings.get_downloads_dir()
+    assert r.source is Source.DEFAULT
+    assert Path(r.value) == Path.home() / "Downloads" / "mirea"
+
+
+def test_downloads_dir_accessor_expands_user(cfg, monkeypatch):
+    monkeypatch.setenv("MIREA_DOWNLOADS_DIR", "~/dl")
+    assert settings.downloads_dir() == Path.home() / "dl"
+
+
+def test_set_downloads_dir_roundtrip_and_permissions(cfg):
+    settings.set_downloads_dir("/tmp/dl-root")
+    text = settings.CONFIG_FILE.read_text(encoding="utf-8")
+    assert "[downloads]" in text
+    assert "/tmp/dl-root" in text
+    dir_mode = os.stat(settings.CONFIG_DIR).st_mode & 0o777
+    file_mode = os.stat(settings.CONFIG_FILE).st_mode & 0o777
+    assert dir_mode == 0o700
+    assert file_mode == 0o600
