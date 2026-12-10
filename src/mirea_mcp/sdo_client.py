@@ -474,7 +474,9 @@ class SdoClient:
             raise SdoAuthError(f"HTTP {resp.status_code} для {path}")
         if "login/index.php" in str(resp.url):
             raise SdoAuthError(
-                "СДО перенаправил на страницу входа: сессия истекла.")
+                "СДО перенаправил на страницу входа: сессия истекла.",
+                hint=self._SSO_HINT,
+            )
         resp.encoding = "utf-8"
         return resp.text
 
@@ -978,7 +980,10 @@ class SdoClient:
                     break
                 url = urljoin(str(resp.url), location)
                 if "login/index.php" in url:
-                    raise SdoAuthError("Сессия СДО истекла, повторите вход.")
+                    raise SdoAuthError(
+                        "Сессия СДО истекла, повторите вход.",
+                        hint=self._SSO_HINT,
+                    )
                 if kind == "url" and not url.startswith(SDO_BASE):
                     return url
                 if kind == "file" and "pluginfile.php" in url:
