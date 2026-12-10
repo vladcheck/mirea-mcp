@@ -45,7 +45,7 @@ def test_download_saves_file_and_creates_dest_dir(tmp_path):
             content=_PDF,
         )
 
-    path = _client(handler).download_file(
+    path, size = _client(handler).download_file(
         "https://online-edu.mirea.ru/pluginfile.php/1/mod_assign/assignfile/1/task.pdf",
         dest
     )
@@ -54,6 +54,7 @@ def test_download_saves_file_and_creates_dest_dir(tmp_path):
     assert path.is_absolute()
     assert path == dest.resolve() / "task-01.pdf"
     assert path.read_bytes() == _PDF
+    assert size == len(_PDF)
 
 
 def test_same_name_lands_on_same_path(tmp_path):
@@ -69,12 +70,14 @@ def test_same_name_lands_on_same_path(tmp_path):
 
     client = _client(handler)
     url = "https://online-edu.mirea.ru/pluginfile.php/1/mod_assign/assignfile/1/a.pdf"
-    p1 = client.download_file(url, tmp_path)
-    p2 = client.download_file(url, tmp_path)
+    p1, size1 = client.download_file(url, tmp_path)
+    p2, size2 = client.download_file(url, tmp_path)
 
     assert p1 == p2
     # содержимое перезаписано второй загрузкой, «(1)»-копий нет
     assert p2.read_bytes() == _PDF + b"\x02"
+    assert size1 == len(_PDF) + 1
+    assert size2 == len(_PDF) + 1
     assert list(tmp_path.iterdir()) == [p2]
 
 
@@ -127,7 +130,7 @@ def test_unencoded_path_is_percent_encoded(tmp_path):
         return httpx.Response(200, content=_PDF)
 
     client = _client(handler)
-    path = client.download_file(
+    path, size = client.download_file(
         f"{SDO_BASE}/pluginfile.php/9/mod_resource/content/0/"
         "Лекция 1.pdf",
         tmp_path,
@@ -153,7 +156,7 @@ def test_preencoded_path_leaves_url_byte_identical(tmp_path):
         f"{SDO_BASE}/pluginfile.php/9/mod_resource/content/0/"
         "%D0%9B%D0%B5%D0%BA%D1%86%D0%B8%D1%8F%201.pdf?forcedownload=1"
     )
-    path = client.download_file(url, tmp_path)
+    path, size = client.download_file(url, tmp_path)
 
     assert path.read_bytes() == _PDF
     assert captured["url"] == url  # query не тронут, %XX не пережат
@@ -171,7 +174,7 @@ def test_relative_fileurl_and_redirect_chain(tmp_path):
         assert request.url.path == "/pluginfile.php/123/mod_resource/content/0/lect.pdf"
         return httpx.Response(200, content=_PDF)
 
-    path = _client(handler).download_file(
+    path, size = _client(handler).download_file(
         "/pluginfile.php/123/mod_resource/content/0/lect.pdf", tmp_path
     )
 
@@ -182,7 +185,7 @@ def test_relative_fileurl_and_redirect_chain(tmp_path):
 def test_filename_falls_back_to_url_basename(tmp_path):
     client = _client(lambda request: httpx.Response(200, content=_PDF))
 
-    path = client.download_file(
+    path, size = client.download_file(
         "https://online-edu.mirea.ru/pluginfile.php/55/slides.pptx", tmp_path
     )
 
@@ -200,7 +203,7 @@ def test_content_disposition_utf8_star(tmp_path):
             content=_PDF,
         )
 
-    path = _client(handler).download_file(
+    path, size = _client(handler).download_file(
         "https://online-edu.mirea.ru/pluginfile.php/5/a/download", tmp_path
     )
 
@@ -211,8 +214,8 @@ def test_deterministic_fallback_name_for_basenameless_url(tmp_path):
     client = _client(lambda request: httpx.Response(200, content=b"x"))
     url = "https://online-edu.mirea.ru/pluginfile.php/77/mod_folder/content/0/"
 
-    p1 = client.download_file(url, tmp_path)
-    p2 = client.download_file(url, tmp_path)
+    p1, size1 = client.download_file(url, tmp_path)
+    p2, size2 = client.download_file(url, tmp_path)
 
     assert p1 == p2
     assert p1.suffix == ".bin"
@@ -262,7 +265,7 @@ def test_every_redirect_hop_is_streamed_not_buffered(tmp_path):
     ))
     client._http = spy  # type: ignore[assignment]
 
-    path = client.download_file("/pluginfile.php/123/mod_resource/lect.pdf", tmp_path)
+    path, size = client.download_file("/pluginfile.php/123/mod_resource/lect.pdf", tmp_path)
 
     assert path.name == "lect.pdf"
     assert path.read_bytes() == b"%PDF-1.4 streamed"

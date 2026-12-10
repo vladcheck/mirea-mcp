@@ -203,3 +203,51 @@ def test_tool_schema_has_no_limit():
         assert "limit" not in schema.get("properties", {})
 
     asyncio.run(_check())
+
+
+def test_exact_find_has_no_staged(monkeypatch):
+    """Тикет #37: выдача точного режима не содержит staged (и не читает draft).
+
+    Обновление страницы задания (resolve_assign) — чтение; draft_list
+    вызывается только внутри submit-флоу при мутациях.
+    """
+    import asyncio
+
+    from fastmcp import Client
+
+    import mirea_mcp.tools.submit_tools as st
+    from mirea_mcp.models import AssignTarget
+    from mirea_mcp.server import mcp
+
+    target = AssignTarget(
+        url="https://online-edu.mirea.ru/mod/assign/view.php?id=1",
+        cmid=1,
+        name="Лабораторная работа 1",
+        course_name="Дисциплина",
+        status="draft",
+        editable=True,
+        due=None,
+    )
+
+    class _C:
+        def resolve_assign(self, url):
+            return target
+
+        def draft_list(self, t):
+            raise AssertionError("draft_list не должен вызываться при чтении")
+
+    monkeypatch.setattr(st, "_get_client", lambda: _C())
+
+    async def _run():
+        async with Client(mcp) as c:
+            return await c.call_tool(
+                "mirea_submit_find",
+                {"url": target.url},
+            )
+
+    result = asyncio.run(_run())
+    assert not result.is_error
+    out = result.data if result.data is not None else result.content[0].text
+    assert out["mode"] == "exact"
+    assert "staged" not in out
+    assert out["name"] == "Лабораторная работа 1"

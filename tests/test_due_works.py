@@ -124,7 +124,7 @@ def test_intro_fileurl_downloads(tmp_path):
         "fileurl"
     ]
 
-    path = _make_client().download_file(fileurl, tmp_path)
+    path, size = _make_client().download_file(fileurl, tmp_path)
 
     assert path.name == "ТЗ.pdf"
     assert path.read_bytes() == _PDF

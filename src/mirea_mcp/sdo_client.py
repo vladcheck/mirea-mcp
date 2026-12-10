@@ -581,7 +581,7 @@ class SdoClient:
             current = next_url
         raise MireaMcpError(f"Цепочка редиректов не привела к файлу: {url}")
 
-    def download_file(self, fileurl: str, dest_dir: str | Path) -> Path:
+    def download_file(self, fileurl: str, dest_dir: str | Path) -> tuple[Path, int]:
         """Скачать файл из СДО (вложение работы или материал) в dest_dir.
 
         Ходит по cookie-сессии, как остальные GET: вся цепочка редиректов
@@ -590,8 +590,8 @@ class SdoClient:
         работает). Тело пишется на диск потоково и целиком в память не
         попадает — ни на промежуточных hop'ах, ни на финальной ноге.
         Повторная загрузка файла с тем же именем ложится по тому же пути
-        (перезапись, без «(1)»-копий). Возвращает абсолютный путь к
-        сохранённому файлу.
+        (перезапись, без «(1)»-копий). Возвращает кортеж: абсолютный путь
+        к сохранённому файлу и записанный размер в байтах.
         """
         self._ensure_mode()
         parts = urlsplit(urljoin(f"{SDO_BASE}/", fileurl))
@@ -625,12 +625,14 @@ class SdoClient:
                     f"Не удалось скачать {final_url}: "
                     f"HTTP {resp.status_code}.")
             target = dest / _download_filename(resp, final_url)
+            size = 0
             with open(target, "wb") as fh:
                 for chunk in resp.iter_bytes():
                     fh.write(chunk)
+                    size += len(chunk)
         finally:
             resp.close()
-        return target
+        return target, size
 
     def _ajax(self, methodname: str, **args):
         """Вызывать AJAX-эндпоинт веб-интерфейса (как делает сам сайт)."""
