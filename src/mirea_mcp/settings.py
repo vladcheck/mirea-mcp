@@ -48,6 +48,7 @@ class Source(StrEnum):
     KEYCHAIN = "keychain"  # keychain ОС через keyring
     FILE = "file"  # config.toml
     PLAINTEXT = "plaintext"  # пароль в config.toml (fallback без keychain)
+    DEFAULT = "default"  # встроенное значение по умолчанию
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,13 @@ def _save_toml(data: dict) -> None:
 def _credentials_section() -> dict:
     section = _load_toml().get("credentials")
     return section if isinstance(section, dict) else {}
+
+
+def _set_setting(section_name: str, key: str, value: str) -> None:
+    data = _load_toml()
+    section = data.setdefault(section_name, {})
+    section[key] = value
+    _save_toml(data)
 
 
 def _set_credential(key: str, value: str) -> None:
@@ -245,3 +253,35 @@ def unset_password() -> None:
 def is_configured() -> bool:
     """True, если и email, и пароль разрешаются (из любого источника)."""
     return get_email() is not None and get_password() is not None
+
+
+# --------------------------------------------------------------- downloads_dir
+
+
+DOWNLOADS_DIR_ENV = "MIREA_DOWNLOADS_DIR"
+
+DEFAULT_DOWNLOADS_DIR = Path.home() / "Downloads" / "mirea"
+
+
+def get_downloads_dir() -> Resolved:
+    """Корень загрузок: MIREA_DOWNLOADS_DIR (env) > config.toml [downloads] dir
+    > встроенное значение по умолчанию (~/Downloads/mirea). ADR-0001: env > файл."""
+    v = _env(DOWNLOADS_DIR_ENV)
+    if v:
+        return Resolved(v, Source.ENV, DOWNLOADS_DIR_ENV)
+    section = _load_toml().get("downloads")
+    if isinstance(section, dict):
+        stored = section.get("dir")
+        if isinstance(stored, str) and stored:
+            return Resolved(stored, Source.FILE, str(CONFIG_FILE))
+    return Resolved(str(DEFAULT_DOWNLOADS_DIR), Source.DEFAULT, "")
+
+
+def downloads_dir() -> Path:
+    """Корень загрузок как Path (путь для записи файлов; ~ раскрывается)."""
+    return Path(get_downloads_dir().value).expanduser()
+
+
+def set_downloads_dir(value: str) -> None:
+    """Сохранить корень загрузок в config.toml [downloads] dir (как введено)."""
+    _set_setting("downloads", "dir", value)
