@@ -356,18 +356,22 @@ class SdoClient:
     def _norm_name(s: str) -> str:
         return _WS.sub(" ", s).strip().casefold()
 
-    def _course_assignments(self, course_id) -> list[dict]:
+    def _course_assignments(
+        self, course_id, html: str | None = None
+    ) -> list[dict]:
         """Страницы заданий курса: ссылка, название, срок, статус сдачи, файлы.
 
         Результат кэшируется в рамках инстанса (один вызов инструмента — один
-        проход по страницам курса).
+        проход по страницам курса). html — уже прочитанная страница курса
+        (листинг секций переиспользует свой GET, чтобы не ходить дважды).
         """
         key = str(course_id)
         if key in self._assign_cache:
             return self._assign_cache[key]
         assigns: list[dict] = []
         try:
-            html = self._get_page(f"/course/view.php?id={course_id}")
+            if html is None:
+                html = self._get_page(f"/course/view.php?id={course_id}")
         except SdoAuthError:
             self._assign_cache[key] = []
             return []
@@ -391,8 +395,8 @@ class SdoClient:
             try:
                 info.update(self._parse_assign_page(
                     self._get_page(href)))
-            except SdoAuthError:
-                pass  # страница недоступна — оставляем null'ы
+            except (SdoAuthError, httpx.HTTPError):
+                pass  # страница недоступна — оставляем null'ы и без вложений
             seen[aid] = info
         assigns = list(seen.values())
         self._assign_cache[key] = assigns
@@ -432,7 +436,12 @@ class SdoClient:
                 r"(?:Срок сдачи|Доступно до)\s*:\s*(.+?)(?:\s{2,}|Открыто|$)", dtext)
             if m:
                 due = _parse_ru_datetime(m.group(1))
-        return {"submitted": submitted, "due": due, "nfiles": nfiles}
+        return {
+            "submitted": submitted,
+            "due": due,
+            "nfiles": nfiles,
+            "attachments": SdoClient._parse_attachments(soup),
+        }
 
     def _enrich_works(self, course_id, works: list[Work]) -> None:
         """Заполнить Work.submitted/due/url по assign-страницам курса.
@@ -900,8 +909,34 @@ class SdoClient:
         if cached is None:
             html = self._get_page(f"/course/view.php?id={course_id}")
             cached = self._parse_sections(html)
+            self._fill_work_attachments(course_id, cached, html)
             self._sections_cache[course_id] = cached
         return cached
+
+    def _fill_work_attachments(
+        self, course_id: str, sections: list[CourseSection], course_html: str
+    ) -> None:
+        """Вложения работ секций: файлы со страниц заданий курса.
+
+        Источник — кэшированный обход assign-страниц (_course_assignments,
+        передаём уже прочитанную страницу курса, чтобы не ходить дважды);
+        матчинг — по id= view-ссылки (тот же cmid). Страница задания
+        недоступна (не-auth ошибка) — у работы пустой список, листинг
+        в целом не падает; мёртвая сессия — SdoAuthError как раньше.
+        """
+        by_id: dict[int, dict] = {}
+        for a in self._course_assignments(course_id, course_html):
+            m = re.search(r"[?&]id=(\d+)", str(a.get("url") or ""))
+            if m:
+                by_id[int(m.group(1))] = a
+        for section in sections:
+            for item in section.items:
+                if item.kind != "work":
+                    continue
+                m = re.search(r"[?&]id=(\d+)", item.url)
+                assign = by_id.get(int(m.group(1))) if m else None
+                item.attachments = list(
+                    (assign or {}).get("attachments") or [])
 
     def _parse_sections(self, html: str) -> list[CourseSection]:
         """Разметка course/view.php: li[id^=section-] → CourseSection.
