@@ -93,6 +93,15 @@ URLPAGE_HTML = """<html><body>
 </div>
 </body></html>"""
 
+# То же тело кусками: Response(content=<итератор>) — по-настоящему потоковый
+# отклик, httpx отдаёт его непрочитанным (page.content без read() —
+# ResponseNotRead).
+URLPAGE_HTML_CHUNKS = [
+    URLPAGE_HTML[:40].encode(),
+    URLPAGE_HTML[40:120].encode(),
+    URLPAGE_HTML[120:].encode(),
+]
+
 FOLDER_HTML = """<html><body>
 <div class="box generalbox">
 <ul>
@@ -221,6 +230,34 @@ def test_resource_resolved_from_download_page():
 def test_url_module_resolved_from_workaround_page():
     routes = {"/course/view.php": COURSE_HTML, "/mod/url/view.php": URLPAGE_HTML}
     _, sections = _make_client(routes).course_sections(DISC)
+    link = _item(sections, 1, "Методичка онлайн")
+    assert link.kind == "url"
+    assert link.url == "https://example.edu/methodichka"
+
+
+def test_url_page_render_after_redirects_resolved_from_body():
+    """mod/url: редиректы кончаются 200-страницей view.php (page-render),
+    а не редиректом на внешний адрес.
+
+    Финальный отклик _follow_redirects отдаёт открытым и непрочитанным
+    (stream=True): тело читается перед разбором, иначе разбор ловит
+    httpx.ResponseNotRead. Реальный случай — mod/url id=983282/983283
+    (курс ПЕПиС).
+    """
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/mod/url/view.php":
+            if "forceview" in request.url.params:
+                # Потоковое тело, как отдаёт живой транспорт: контент
+                # итератором остаётся непрочитанным до page.read().
+                return httpx.Response(200, content=iter(URLPAGE_HTML_CHUNKS))
+            return httpx.Response(
+                302,
+                headers={"Location": "/mod/url/view.php?forceview=1&id=2102"},
+            )
+        return _handler({"/course/view.php": COURSE_HTML})(request)
+
+    _, sections = _make_client(handle=handle).course_sections(DISC)
     link = _item(sections, 1, "Методичка онлайн")
     assert link.kind == "url"
     assert link.url == "https://example.edu/methodichka"
