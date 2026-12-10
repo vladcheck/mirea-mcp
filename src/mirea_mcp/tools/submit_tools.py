@@ -126,7 +126,7 @@ def register(mcp: FastMCP) -> None:
 
         Ровно один из аргументов обязателен. Режим url: валидирует страницу
         задания и возвращает её наблюдаемое состояние (статус, вложения,
-        застадированные файлы, дедлайн). Режим query: нечёткий поиск по
+        дедлайн). Режим query: нечёткий поиск по
         дисциплинам и работам текущего семестра — токены сверяются с названием
         дисциплины и работы, токены вроде «лр4» дробятся по границе
         буква/цифра («лр» + «4»), короткие токены типов работ (лр, кр, пр,
@@ -142,9 +142,7 @@ def register(mcp: FastMCP) -> None:
                         "hint": "url — точный режим, query — нечёткий поиск"}
             if url:
                 target = client.resolve_assign(url)
-                staged = client.draft_list(target)
-                return {"mode": "exact", **asdict(target),
-                        "staged": [asdict(a) for a in staged]}
+                return {"mode": "exact", **asdict(target)}
             return _fuzzy_candidates(query or "")
         except MireaMcpError as e:
             return _err(e)

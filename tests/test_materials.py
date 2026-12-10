@@ -543,7 +543,6 @@ def test_tool_lists_sections(monkeypatch):
                     f"{SDO_BASE}/pluginfile.php/9/assignsubmission_file"
                     "/submission_files/3/task.pdf"
                 ),
-                "filesize": None,
             },
         ],
     }
@@ -593,3 +592,12 @@ def test_tool_schema():
         assert set(schema.get("properties", {})) == {"discipline", "folder"}
 
     asyncio.run(_check())
+
+
+def test_attachment_dict_has_no_filesize():
+    """Тикет #37: Moodle размер вложения не отдаёт — поле filesize удалено."""
+    from dataclasses import asdict
+
+    a = Attachment(filename="task.pdf", fileurl=f"{SDO_BASE}/pluginfile.php/1/f")
+    assert set(asdict(a)) == {"filename", "fileurl"}
+    assert "filesize" not in asdict(a)

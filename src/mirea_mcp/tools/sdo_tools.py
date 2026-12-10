@@ -118,15 +118,16 @@ def register(mcp: FastMCP) -> None:
         (Attachment.fileurl) или из списка материалов дисциплины.
         Необязательный dest_dir — папка назначения; по умолчанию корень
         загрузок из config.toml (downloads_dir). Файл сохраняется на диск,
-        его содержимое в ответ не попадает: возвращаются только
-        абсолютный путь (path) и имя файла (filename). Повторная загрузка
+        его содержимое в ответ не попадает: возвращаются абсолютный путь
+        (path), имя файла (filename) и размер сохранённого файла в байтах
+        (size). Повторная загрузка
         с тем же именем ложится по тому же пути. Без сессии — ошибка
         аутентификации с подсказкой запустить mirea_auth_start.
         """
         client = _get_client()
         dest = Path(dest_dir) if dest_dir else settings.downloads_dir()
         try:
-            path = client.download_file(fileurl, dest)
+            path, size = client.download_file(fileurl, dest)
         except MireaMcpError as e:
             return {"error": str(e), "hint": e.hint}
-        return {"path": str(path), "filename": path.name}
+        return {"path": str(path), "filename": path.name, "size": size}

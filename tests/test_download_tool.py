@@ -2,7 +2,7 @@
 
 Без сети: _get_client подменяется фиктивным (стиль tests/test_submit_find.py),
 downloads_dir подменяется tmp_path; fastmcp Client проверяет схему регистрации.
-Содержимое файла в MCP-ответ не попадает — только путь и имя.
+Содержимое файла в MCP-ответ не попадает — только путь, имя и размер.
 """
 
 import asyncio
@@ -17,16 +17,17 @@ _HINT = "запустите mirea_auth_start"
 
 
 class _FakeClient:
-    def __init__(self, path=None, error=None):
+    def __init__(self, path=None, error=None, size=None):
         self._path = path
         self._error = error
+        self._size = size if size is not None else 0
         self.calls: list[tuple[str, Path]] = []
 
     def download_file(self, fileurl, dest_dir):
         self.calls.append((fileurl, Path(dest_dir)))
         if self._error is not None:
             raise self._error
-        return self._path
+        return self._path, self._size
 
 
 @pytest.fixture
@@ -70,12 +71,14 @@ def test_download_returns_path_and_filename(fake):
     saved.parent.mkdir(parents=True)
     saved.write_bytes(b"%PDF")
     client._path = saved
+    client._size = 4
 
     out = _payload(_call("https://online-edu.mirea.ru/mod/assign/view.php?id=1"))
 
     assert out["path"] == str(saved)
     assert out["filename"] == "task-01.pdf"
-    assert set(out) == {"path", "filename"}
+    assert out["size"] == 4
+    assert set(out) == {"path", "filename", "size"}
     # содержимое файла не возвращается
     assert b"%PDF" not in str(out).encode()
 

@@ -36,7 +36,6 @@ class Attachment:
     filename: str
     # href как сейчас парсится из a[href*="assignsubmission_file/submission_files"]
     fileurl: str
-    filesize: int | None = None
 
 
 @dataclass
