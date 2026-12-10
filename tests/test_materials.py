@@ -188,6 +188,7 @@ def test_sections_structure():
     plan = _item(sections, 1, "план.pdf")
     assert plan.kind == "file"
     assert plan.url == f"{SDO_BASE}/pluginfile.php/99/course/section/section-1/plan.pdf"
+    assert plan.id is None  # прямая pluginfile-ссылка — без cmid
 
     lec = _item(sections, 1, "Лекция 1. Введение")
     assert lec.kind == "file"
@@ -195,6 +196,7 @@ def test_sections_structure():
         f"{SDO_BASE}/pluginfile.php/12345/mod_resource/content/1/lec1.pdf"
         "?forcedownload=1"
     )
+    assert lec.id == 2101  # cmid из исходного view.php-href, не финального url
 
     link = _item(sections, 1, "Методичка онлайн")
     assert link.kind == "url"
@@ -203,10 +205,12 @@ def test_sections_structure():
     folder = _item(sections, 1, "Архив лабораторных")
     assert folder.kind == "folder"
     assert folder.url == f"{SDO_BASE}/mod/folder/view.php?id=2103"
+    assert folder.id == 2103
 
     kr = _item(sections, 2, "КР №1")
     assert kr.kind == "work"
     assert kr.url == f"{SDO_BASE}/mod/assign/view.php?id=2201"
+    assert kr.id == 2201
 
     quiz = _item(sections, 2, "ТР №1 (тест)")
     assert quiz.kind == "work"
@@ -397,10 +401,38 @@ def test_folder_contents():
     )
 
 
+def test_folder_contents_by_id():
+    """folder=<id> находит папку независимо от имени (#34)."""
+    course, fname, items = _make_client(_routes()).folder_contents(
+        DISC, "2103")
+    assert course == DISC
+    assert fname == "Архив лабораторных"
+    assert [i.name for i in items] == ["lab1.pdf", "папка/lab2.pdf"]
+
+
+def test_folder_id_beats_name_match():
+    """id проверяется первым: «2103» как подстрока имени указывает на другую
+    папку («2103 (старый архив)»), но id=2103 выбирает «Архив лабораторных»."""
+    course_html = COURSE_HTML + (
+        '<li id="section-3" class="section main clearfix">'
+        '<h3 class="sectionname">Старое</h3>'
+        '<ul class="section img-text">'
+        '<li class="activity folder modtype_folder" id="module-2401">'
+        '<a class="aalink" href="/mod/folder/view.php?id=2401">'
+        '<span class="instancename">2103 (старый архив)'
+        "<span class=\"accesshide \"> Папка</span></span>"
+        "</a></li></ul></li>"
+    )
+    routes = {"/course/view.php": course_html, "/mod/folder/view.php": FOLDER_HTML}
+    _, fname, _ = _make_client(routes).folder_contents(DISC, "2103")
+    assert fname == "Архив лабораторных"
+
+
 def test_folder_not_found():
     with pytest.raises(MireaMcpError) as ei:
         _make_client(_routes()).folder_contents(DISC, "Лекции")
     assert "Архив лабораторных" in (ei.value.hint or "")
+    assert "[2103]" in (ei.value.hint or "")  # id виден для повторного вызова
 
 
 def test_folder_ambiguous():
@@ -421,6 +453,10 @@ def test_folder_ambiguous():
     with pytest.raises(MireaMcpError) as ei:
         _make_client(routes, courses=courses).folder_contents("Курс", "Архив")
     assert "2 папок" in str(ei.value)
+    # кандидаты перечислены парами «id + имя» (#34)
+    hint = ei.value.hint or ""
+    assert "[2103] Архив" in hint
+    assert "[2301] Архив" in hint
 
 
 # ----------------------------------------------------------- инструмент
@@ -471,6 +507,7 @@ def test_tool_lists_sections(monkeypatch):
                     "КР №1",
                     "work",
                     f"{SDO_BASE}/mod/assign/view.php?id=3",
+                    id=3,
                     attachments=[
                         Attachment(
                             "task.pdf",
@@ -491,12 +528,14 @@ def test_tool_lists_sections(monkeypatch):
         "name": "Лекция 1",
         "kind": "file",
         "url": f"{SDO_BASE}/pluginfile.php/1/mod_resource/content/1/lec.pdf",
+        "id": None,
         "attachments": [],
     }
     assert data["sections"][0]["items"][2] == {
         "name": "КР №1",
         "kind": "work",
         "url": f"{SDO_BASE}/mod/assign/view.php?id=3",
+        "id": 3,
         "attachments": [
             {
                 "filename": "task.pdf",
@@ -527,6 +566,7 @@ def test_tool_folder_payload(monkeypatch):
             "name": "lab1.pdf",
             "kind": "file",
             "url": items[0].url,
+            "id": None,
             "attachments": [],
         }
     ]
