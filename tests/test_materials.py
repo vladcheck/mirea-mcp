@@ -243,8 +243,20 @@ def test_dead_session_raises_auth_error():
         "/course/view.php": (302, f"{SDO_BASE}/login/index.php"),
         "/login/index.php": "<html>login</html>",
     }
-    with pytest.raises(SdoAuthError):
+    with pytest.raises(SdoAuthError) as ei:
         _make_client(routes).course_sections(DISC)
+    assert ei.value.hint and "mirea_auth_start" in ei.value.hint
+
+
+def test_dead_session_on_module_resolve_raises_auth_with_hint():
+    routes = {
+        "/course/view.php": COURSE_HTML,
+        "/mod/resource/view.php": (302, f"{SDO_BASE}/login/index.php"),
+        "/login/index.php": "<html>login</html>",
+    }
+    with pytest.raises(SdoAuthError) as ei:
+        _make_client(routes).course_sections(DISC)
+    assert ei.value.hint and "mirea_auth_start" in ei.value.hint
 
 
 def test_rest_mode_rejected():
