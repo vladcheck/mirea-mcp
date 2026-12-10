@@ -14,6 +14,7 @@ from pathlib import Path
 from fastmcp import FastMCP
 
 from .. import abbreviations
+from ..folding import fold
 from ..models import AssignTarget, MireaMcpError
 from .sdo_tools import _get_client  # общий клиент: кэш сессии и draft-контекста
 
@@ -65,13 +66,13 @@ def _fuzzy_candidates(query: str) -> dict:
     # payload: {аббревиатура: [полные имена]} → обратная карта для поиска
     for ab, full_names in derived["abbreviations"].items():
         for full in full_names:
-            abbr_map.setdefault(ab.casefold(), []).append(full.casefold())
+            abbr_map.setdefault(fold(ab), []).append(fold(full))
 
     # «лр4» → «лр» + «4»: граница буква/цифра дробит токен, каждый кусок
     # дальше получает стандартный набор вариантов (raw/worktype/abbrev),
     # а «4» подстрочно совпадает с номером в названии («... 7-8 (4)»).
     tokens: list[str] = []
-    for raw in query.casefold().split():
+    for raw in fold(query).split():
         tokens.extend(re.findall(r"[^\W\d_]+|\d+", raw, flags=re.UNICODE))
     if not tokens:
         return {"error": "пустой запрос query", "hint": "передайте слова из названия дисциплины или работы"}
@@ -89,11 +90,11 @@ def _fuzzy_candidates(query: str) -> dict:
 
     candidates: list[dict] = []
     for disc in disciplines:
-        disc_cf = disc.name.casefold()
+        disc_cf = fold(disc.name)
         for work in disc.works:
             if not work.url:
                 continue  # без страницы сдачи кандидат непригоден для точного режима
-            title_cf = work.name.casefold()
+            title_cf = fold(work.name)
             ok = True
             for token in tokens:
                 if not any(
