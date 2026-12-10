@@ -120,8 +120,69 @@ def test_config_password_plaintext_provenance(monkeypatch: pytest.MonkeyPatch) -
     assert "hunter2" not in result.output
 
 
-# --- config set ----------------------------------------------------------
+# --- config: downloads_dir -----------------------------------------------
 
+
+def test_config_shows_downloads_dir_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+
+    monkeypatch.setattr(cli.settings, "get_email", lambda: None)
+    monkeypatch.setattr(cli.settings, "get_password", lambda: None)
+    monkeypatch.setattr(
+        cli.settings,
+        "get_downloads_dir",
+        lambda: Resolved(str(Path.home() / "Downloads" / "mirea"), Source.DEFAULT, ""),
+    )
+    result = runner.invoke(cli.app, ["config"])
+    assert result.exit_code == 0
+    assert "downloads_dir:" in result.output
+    assert "(default)" in result.output
+
+
+def test_config_shows_downloads_dir_env_provenance(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli.settings, "get_email", lambda: None)
+    monkeypatch.setattr(cli.settings, "get_password", lambda: None)
+    monkeypatch.setattr(
+        cli.settings,
+        "get_downloads_dir",
+        lambda: Resolved("/tmp/dl", Source.ENV, "MIREA_DOWNLOADS_DIR"),
+    )
+    result = runner.invoke(cli.app, ["config"])
+    assert result.exit_code == 0
+    assert "downloads_dir: /tmp/dl, comes from MIREA_DOWNLOADS_DIR (env)" in result.output
+
+
+def test_config_shows_downloads_dir_file_provenance(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli.settings, "get_email", lambda: None)
+    monkeypatch.setattr(cli.settings, "get_password", lambda: None)
+    monkeypatch.setattr(
+        cli.settings,
+        "get_downloads_dir",
+        lambda: Resolved("/tmp/dl", Source.FILE, "/home/u/.config/mirea/config.toml"),
+    )
+    result = runner.invoke(cli.app, ["config"])
+    assert result.exit_code == 0
+    assert "downloads_dir: /tmp/dl, comes from /home/u/.config/mirea/config.toml (file)" in (
+        result.output
+    )
+
+
+def test_config_set_downloads_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    stored: dict[str, str] = {}
+    monkeypatch.setattr(cli.settings, "set_downloads_dir", lambda v: stored.update(dir=v))
+    result = runner.invoke(cli.app, ["config", "set", "--downloads-dir", "/tmp/dl"])
+    assert result.exit_code == 0
+    assert stored == {"dir": "/tmp/dl"}
+    assert "Downloads dir stored." in result.output
+
+
+def test_config_set_downloads_dir_alone_never_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli.settings, "set_downloads_dir", lambda v: None)
+    result = runner.invoke(cli.app, ["config", "set", "--downloads-dir", "/tmp/dl"], input="")
+    assert result.exit_code == 0
+
+
+# --- config set ----------------------------------------------------------
 
 def test_config_set_email_inline_then_shown(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any

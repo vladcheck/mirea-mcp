@@ -106,8 +106,17 @@ def config_set(
     password: Annotated[
         bool, typer.Option("--password", help="Prompt for the password (hidden).")
     ] = False,
+    downloads_dir: Annotated[
+        str | None, typer.Option("--downloads-dir", help="Downloads root directory.")
+    ] = None,
 ) -> None:
+    downloads_dir_given = downloads_dir is not None
+    if downloads_dir_given:
+        settings.set_downloads_dir(downloads_dir)
     email_given = email is not None
+    if downloads_dir_given and not email_given and not password:
+        typer.echo("Downloads dir stored.")
+        return
     if password and not email_given:
         # --password alone: hidden prompt only, email untouched.
         pwd = typer.prompt("Password", hide_input=True)
@@ -166,6 +175,13 @@ def config_show(ctx: typer.Context) -> None:
         typer.echo("password: comes from keychain")
     else:  # PLAINTEXT (fallback when no keychain)
         typer.echo(f"password: comes from {password.origin} (plaintext)")
+    d = settings.get_downloads_dir()
+    if d.source is settings.Source.DEFAULT:
+        typer.echo(f"downloads_dir: {d.value} (default)")
+    elif d.source is settings.Source.ENV:
+        typer.echo(f"downloads_dir: {d.value}, comes from {d.origin} (env)")
+    else:  # FILE (config.toml)
+        typer.echo(f"downloads_dir: {d.value}, comes from {d.origin} (file)")
 
 
 def main() -> None:
