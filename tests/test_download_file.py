@@ -38,7 +38,7 @@ def test_download_saves_file_and_creates_dest_dir(tmp_path):
     dest = tmp_path / "dl"  # ещё не существует
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/mod/assign/view.php"
+        assert request.url.path == "/pluginfile.php/1/mod_assign/assignfile/1/task.pdf"
         return httpx.Response(
             200,
             headers={"content-disposition": 'attachment; filename="task-01.pdf"'},
@@ -46,7 +46,8 @@ def test_download_saves_file_and_creates_dest_dir(tmp_path):
         )
 
     path = _client(handler).download_file(
-        "https://online-edu.mirea.ru/mod/assign/view.php?id=1", dest
+        "https://online-edu.mirea.ru/pluginfile.php/1/mod_assign/assignfile/1/task.pdf",
+        dest
     )
 
     assert dest.is_dir()
@@ -67,7 +68,7 @@ def test_same_name_lands_on_same_path(tmp_path):
         )
 
     client = _client(handler)
-    url = "https://online-edu.mirea.ru/mod/assign/view.php?id=1"
+    url = "https://online-edu.mirea.ru/pluginfile.php/1/mod_assign/assignfile/1/a.pdf"
     p1 = client.download_file(url, tmp_path)
     p2 = client.download_file(url, tmp_path)
 
@@ -85,7 +86,8 @@ def test_login_redirect_is_auth_error_with_hint(tmp_path):
 
     with pytest.raises(SdoAuthError) as ei:
         _client(handler).download_file(
-            "https://online-edu.mirea.ru/mod/resource/view.php?id=9", tmp_path
+            "https://online-edu.mirea.ru/pluginfile.php/9/mod_resource/content/0/lect.pdf",
+            tmp_path
         )
 
     assert "mirea_auth_start" in (ei.value.hint or "")
@@ -96,15 +98,70 @@ def test_http_404_is_plain_error_not_auth(tmp_path):
     client = _client(lambda request: httpx.Response(404, text="not found"))
 
     with pytest.raises(MireaMcpError) as ei:
-        client.download_file("https://online-edu.mirea.ru/missing.pdf", tmp_path)
+        client.download_file(
+        "https://online-edu.mirea.ru/pluginfile.php/404/missing.pdf", tmp_path
+    )
 
     assert not isinstance(ei.value, SdoAuthError)
     assert "404" in str(ei.value)
 
 
+def test_view_php_url_is_rejected_with_hint_and_no_file(tmp_path):
+    dest = tmp_path / "dl"
+    dest.mkdir()
+    client = _client(lambda request: httpx.Response(200, text="<html/>"))
+
+    with pytest.raises(MireaMcpError) as ei:
+        client.download_file(f"{SDO_BASE}/mod/resource/view.php?id=42", dest)
+
+    assert ei.value.hint
+    assert "pluginfile.php" in ei.value.hint
+    assert list(dest.iterdir()) == []  # на диск ничего не попало
+
+
+def test_unencoded_path_is_percent_encoded(tmp_path):
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return httpx.Response(200, content=_PDF)
+
+    client = _client(handler)
+    path = client.download_file(
+        f"{SDO_BASE}/pluginfile.php/9/mod_resource/content/0/"
+        "Лекция 1.pdf",
+        tmp_path,
+    )
+
+    assert path.read_bytes() == _PDF
+    assert (
+        captured["url"]
+        == f"{SDO_BASE}/pluginfile.php/9/mod_resource/content/0/"
+        "%D0%9B%D0%B5%D0%BA%D1%86%D0%B8%D1%8F%201.pdf"
+    )
+
+
+def test_preencoded_path_leaves_url_byte_identical(tmp_path):
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return httpx.Response(200, content=_PDF)
+
+    client = _client(handler)
+    url = (
+        f"{SDO_BASE}/pluginfile.php/9/mod_resource/content/0/"
+        "%D0%9B%D0%B5%D0%BA%D1%86%D0%B8%D1%8F%201.pdf?forcedownload=1"
+    )
+    path = client.download_file(url, tmp_path)
+
+    assert path.read_bytes() == _PDF
+    assert captured["url"] == url  # query не тронут, %XX не пережат
+
+
 def test_relative_fileurl_and_redirect_chain(tmp_path):
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/mod/resource/view.php":
+        if request.url.path == "/pluginfile.php/123/mod_resource":
             return httpx.Response(
                 302,
                 headers={
@@ -114,7 +171,9 @@ def test_relative_fileurl_and_redirect_chain(tmp_path):
         assert request.url.path == "/pluginfile.php/123/mod_resource/content/0/lect.pdf"
         return httpx.Response(200, content=_PDF)
 
-    path = _client(handler).download_file("/mod/resource/view.php?id=1", tmp_path)
+    path = _client(handler).download_file(
+        "/pluginfile.php/123/mod_resource/content/0/lect.pdf", tmp_path
+    )
 
     assert path.name == "lect.pdf"
     assert path.read_bytes() == _PDF
@@ -142,7 +201,7 @@ def test_content_disposition_utf8_star(tmp_path):
         )
 
     path = _client(handler).download_file(
-        "https://online-edu.mirea.ru/a/download", tmp_path
+        "https://online-edu.mirea.ru/pluginfile.php/5/a/download", tmp_path
     )
 
     assert path.name == "ЛР1.pdf"
@@ -177,7 +236,7 @@ class _StreamSpy:
 
 def test_every_redirect_hop_is_streamed_not_buffered(tmp_path):
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/mod/resource/view.php":
+        if request.url.path == "/pluginfile.php/123/mod_resource/lect.pdf":
             return httpx.Response(302, headers={"location": "/hop/one"})
         if request.url.path == "/hop/one":
             return httpx.Response(302, headers={"location": "/hop/lect.pdf"})
@@ -203,7 +262,7 @@ def test_every_redirect_hop_is_streamed_not_buffered(tmp_path):
     ))
     client._http = spy  # type: ignore[assignment]
 
-    path = client.download_file("/mod/resource/view.php?id=1", tmp_path)
+    path = client.download_file("/pluginfile.php/123/mod_resource/lect.pdf", tmp_path)
 
     assert path.name == "lect.pdf"
     assert path.read_bytes() == b"%PDF-1.4 streamed"
