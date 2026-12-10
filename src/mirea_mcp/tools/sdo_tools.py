@@ -80,8 +80,9 @@ def register(mcp: FastMCP) -> None:
         секции курса («Материалы по дисциплине», «Задания текущего контроля»,
         ...); у каждого элемента kind (file / folder / url / work), name и url.
         Файлы — прямые pluginfile-адреса; url — внешние ссылки как есть
-        (не скачиваются); работы ведут на страницы mod/assign или mod/quiz;
-        элементы kind=folder — страницы mod/folder, их содержимое видно при
+        (не скачиваются); работы ведут на страницы mod/assign или mod/quiz
+        и несут attachments — файлы со страницы задания; элементы
+        kind=folder — страницы mod/folder, их содержимое видно при
         повторном вызове с folder=<имя папки>.
         """
         client = _get_client()
