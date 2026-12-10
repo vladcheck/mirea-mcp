@@ -110,6 +110,9 @@ def _fuzzy_candidates(query: str) -> dict:
                     "work_title": work.name,
                     "due": work.due,
                     "submitted": work.submitted,
+                    "assignment_attachments": [
+                        asdict(a) for a in work.assignment_attachments
+                    ],
                 }
             )
     candidates.sort(key=lambda c: (c["discipline"], c["work_title"]))

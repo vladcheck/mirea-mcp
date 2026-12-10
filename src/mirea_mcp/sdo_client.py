@@ -28,6 +28,7 @@ import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -488,6 +489,7 @@ class SdoClient:
             "due": due,
             "nfiles": nfiles,
             "attachments": SdoClient._parse_attachments(soup),
+            "intro_attachments": SdoClient._parse_intro_attachments(soup),
         }
 
     def _enrich_works(
@@ -521,6 +523,8 @@ class SdoClient:
             w.url = w.url or best["url"]
             w.submitted = best.get("submitted")
             w.due = best.get("due")
+            w.assignment_attachments = list(
+                best.get("intro_attachments") or [])
 
     def _get_page(self, path: str) -> str:
         resp = self._http.get(path, follow_redirects=True)
@@ -871,6 +875,7 @@ class SdoClient:
                             "name": _WS.sub(" ", str(assign.get("name") or "")).strip(),
                             "due": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(int(due))),
                             "submitted": None,
+                            "assignment_attachments": [],  # REST не отдаёт intro
                         }
                     )
         out.sort(key=lambda w: w["due"])
@@ -897,6 +902,9 @@ class SdoClient:
                             "due": w.due,
                             "submitted": w.submitted,
                             "url": w.url,
+                            "assignment_attachments": [
+                                asdict(a) for a in w.assignment_attachments
+                            ],
                         }
                     )
         out.sort(key=lambda w: w["due"])
@@ -1273,10 +1281,9 @@ class SdoClient:
     # ---------------- разбор страницы задания (общий для resolve/reload)
 
     @staticmethod
-    def _parse_attachments(soup: BeautifulSoup) -> list[Attachment]:
-        """Вложения ответа: ссылки assignsubmission_file/submission_files."""
+    def _links_to_attachments(soup: BeautifulSoup, selector: str) -> list[Attachment]:
         out: list[Attachment] = []
-        for a in soup.select('a[href*="assignsubmission_file/submission_files"]'):
+        for a in soup.select(selector):
             href = a["href"]
             text = _WS.sub(" ", a.get_text(" ", strip=True)).strip()
             filename = text or unquote(
@@ -1284,6 +1291,18 @@ class SdoClient:
             if filename:
                 out.append(Attachment(filename=filename, fileurl=href))
         return out
+
+    @staticmethod
+    def _parse_attachments(soup: BeautifulSoup) -> list[Attachment]:
+        """Вложения ответа: ссылки assignsubmission_file/submission_files."""
+        return SdoClient._links_to_attachments(
+            soup, 'a[href*="assignsubmission_file/submission_files"]')
+
+    @staticmethod
+    def _parse_intro_attachments(soup: BeautifulSoup) -> list[Attachment]:
+        """Вложения задания: ссылки mod_assign/introattachment (файлы преподавателя)."""
+        return SdoClient._links_to_attachments(
+            soup, 'a[href*="/mod_assign/introattachment/"]')
 
     @staticmethod
     def _assign_status(soup: BeautifulSoup) -> tuple[str, bool]:
@@ -1359,6 +1378,7 @@ class SdoClient:
             editable=editable,
             due=self._assign_due(soup),
             attachments=self._parse_attachments(soup),
+            assignment_attachments=self._parse_intro_attachments(soup),
         )
 
     @staticmethod
@@ -1400,6 +1420,7 @@ class SdoClient:
         target.status, target.editable = self._assign_status(soup)
         target.due = self._assign_due(soup)
         target.attachments = self._parse_attachments(soup)
+        target.assignment_attachments = self._parse_intro_attachments(soup)
         # пин черновика НЕ сбрасываем: пересев происходит только при
         # перевыпуске формы editsubmission, а reload её не открывает.
         # Пин живёт до успешной submission_send.

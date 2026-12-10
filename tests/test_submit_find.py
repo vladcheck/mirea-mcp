@@ -106,7 +106,53 @@ def test_no_ranking_fields(patched):
     for c in result["candidates"]:
         assert "score" not in c
         assert "matched_terms" not in c
-        assert set(c) == {"url", "discipline", "work_title", "due", "submitted"}
+        assert set(c) == {
+            "url",
+            "discipline",
+            "work_title",
+            "due",
+            "submitted",
+            "assignment_attachments",
+        }
+
+
+def test_candidates_carry_assignment_attachments(patched):
+    from mirea_mcp.models import Attachment
+
+    works = [
+        Work(
+            name="Контрольная работа №1",
+            url="https://online-edu.mirea.ru/mod/assign/view.php?id=952080",
+            assignment_attachments=[
+                Attachment(
+                    filename="ТЗ.pdf",
+                    fileurl=(
+                        "/pluginfile.php/1/mod_assign/introattachment/0"
+                        "/%D0%A2%D0%97.pdf?forcedownload=1"
+                    ),
+                ),
+            ],
+        ),
+        Work(
+            name="Контрольная работа №2",
+            url="https://online-edu.mirea.ru/mod/assign/view.php?id=952081",
+        ),
+    ]
+    patched(works)
+    result = submit_tools._fuzzy_candidates("контрольная")
+
+    by_title = {c["work_title"]: c for c in result["candidates"]}
+    assert [
+        (a["filename"], a["fileurl"])
+        for a in by_title["Контрольная работа №1"]["assignment_attachments"]
+    ] == [
+        (
+            "ТЗ.pdf",
+            "/pluginfile.php/1/mod_assign/introattachment/0"
+            "/%D0%A2%D0%97.pdf?forcedownload=1",
+        )
+    ]
+    assert by_title["Контрольная работа №2"]["assignment_attachments"] == []
 
 
 def test_worktype_expansion(patched):
