@@ -1045,10 +1045,11 @@ class SdoClient:
                 href, max_hops=3, done=reached)
             if page is None:  # остановились на готовом адресе
                 return page_url
+            page.read()  # отклик потоковый: тело нужно прочитать до разбора
             soup = BeautifulSoup(page.content, "html.parser")
         except SdoAuthError:
             raise  # мёртвая сессия прерывает листинг, а не «не разобрали»
-        except (MireaMcpError, httpx.HTTPError):
+        except (MireaMcpError, httpx.ResponseNotRead, httpx.HTTPError):
             return None
         finally:
             if page is not None:
