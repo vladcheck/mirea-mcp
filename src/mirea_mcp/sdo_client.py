@@ -39,7 +39,9 @@ from .config import SDO_BASE, SDO_TOKEN_OVERRIDE
 from .models import (
     AssignTarget,
     Attachment,
+    CourseSection,
     DisciplineGrades,
+    MaterialItem,
     MireaMcpError,
     SdoAuthError,
     Work,
@@ -76,6 +78,10 @@ class SdoClient:
         self._userid: int | None = None
         # course_id -> assign-страницы
         self._assign_cache: dict[str, list[dict]] = {}
+        # course_id -> секции курса (материалы)
+        self._sections_cache: dict[str, list[CourseSection]] = {}
+        # url папки -> её файлы
+        self._folder_cache: dict[str, list[MaterialItem]] = {}
         # cmid -> параметры filemanager черновика
         self._draft_ctx_cache: dict[int, dict] = {}
 
@@ -744,6 +750,246 @@ class SdoClient:
                     )
         out.sort(key=lambda w: w["due"])
         return out
+
+    # ------------------------------ материалы: секции курса (course/view.php)
+
+    # Модули Moodle → kind элемента списка материалов. work — и assign (сдача
+    # файлов), и quiz (тест — тоже работа по глоссарию); прочие модули (page,
+    # book, label...) в списке не фигурируют.
+    _MODULE_KINDS = {
+        "assign": "work",
+        "quiz": "work",
+        "resource": "file",
+        "folder": "folder",
+        "url": "url",
+    }
+
+    def _require_browser_mode(self) -> None:
+        """HTML страниц курса читается только браузерной OIDC-сессией."""
+        self._ensure_mode()
+        if self._mode != "oidc":
+            raise MireaMcpError(
+                "Материалы курса недоступны в REST-режиме: нужен HTML страниц.",
+                hint="войдите через Пульс (mirea_auth_start) — материалы идут "
+                "по cookie-сессии СДО",
+            )
+
+    def _match_course(self, discipline: str) -> tuple[str, str]:
+        """(course_id, fullname) дисциплины по имени или его части.
+
+        Ноль матчей и неоднозначность — MireaMcpError с подсказкой (списком
+        совпавших имён), как у остального матчинга дисциплин.
+        """
+        self._require_browser_mode()
+        if not discipline.strip():
+            raise MireaMcpError(
+                "Не указана дисциплина.",
+                hint="передайте имя (или его часть) — см. mirea_disciplines",
+            )
+        matches: list[tuple[str, str]] = []
+        for course in self._courses():
+            name = _WS.sub(" ", str(course.get("fullname", ""))).strip()
+            cid = str(course.get("id", ""))
+            if name and cid and discipline.lower() in name.lower():
+                matches.append((cid, name))
+        if not matches:
+            raise MireaMcpError(
+                f"Дисциплина «{discipline}» не найдена среди курсов СДО.",
+                hint="проверьте имя через mirea_disciplines",
+            )
+        if len(matches) > 1:
+            listed = "\n".join(f"  - {n}" for _, n in matches[:10])
+            raise MireaMcpError(
+                f"Имени «{discipline}» соответствуют {len(matches)} дисциплин.",
+                hint="уточните имя дисциплины, совпали:\n" + listed,
+            )
+        return matches[0]
+
+    def course_sections(self, discipline: str) -> tuple[str, list[CourseSection]]:
+        """Секции курса дисциплины: файлы, папки, ссылки и работы."""
+        course_id, name = self._match_course(discipline)
+        return name, self._sections_for(course_id)
+
+    def folder_contents(
+        self, discipline: str, folder: str
+    ) -> tuple[str, str, list[MaterialItem]]:
+        """Файлы папки-материала (mod/folder) курса дисциплины."""
+        course_id, course_name = self._match_course(discipline)
+        folders = [
+            (item.name, item.url)
+            for section in self._sections_for(course_id)
+            for item in section.items
+            if item.kind == "folder"
+        ]
+        nf = _WS.sub(" ", folder).strip().casefold()
+        hits = [
+            (n, u)
+            for n, u in folders
+            if nf in _WS.sub(" ", n).strip().casefold()
+        ]
+        if not hits:
+            listed = "\n".join(f"  - {n}" for n, _ in folders[:10])
+            raise MireaMcpError(
+                f"Папка «{folder}» не найдена в курсе «{course_name}».",
+                hint="папки курса:\n" + (listed or "  (в курсе нет папок)"),
+            )
+        if len(hits) > 1:
+            listed = "\n".join(f"  - {n}" for n, _ in hits[:10])
+            raise MireaMcpError(
+                f"Имени «{folder}» соответствуют {len(hits)} папок.",
+                hint="уточните имя папки, совпали:\n" + listed,
+            )
+        fname, furl = hits[0]
+        cached = self._folder_cache.get(furl)
+        if cached is None:
+            cached = self._parse_folder_page(self._get_page(furl))
+            self._folder_cache[furl] = cached
+        return course_name, fname, cached
+
+    def _sections_for(self, course_id: str) -> list[CourseSection]:
+        cached = self._sections_cache.get(course_id)
+        if cached is None:
+            html = self._get_page(f"/course/view.php?id={course_id}")
+            cached = self._parse_sections(html)
+            self._sections_cache[course_id] = cached
+        return cached
+
+    def _parse_sections(self, html: str) -> list[CourseSection]:
+        """Разметка course/view.php: li[id^=section-] → CourseSection.
+
+        Классификация — по href (как в _course_assignments), не по классам
+        темы: /mod/<module>/view.php или прямая pluginfile-ссылка. Файл и
+        ссылка добираются до финального адреса (pluginfile / внешний url);
+        работы и папки остаются на своих view-страницах.
+        """
+        soup = BeautifulSoup(html, "html.parser")
+        lis = soup.select('li[id^="section-"]') or soup.select("li.section")
+        sections: list[CourseSection] = []
+        for li in lis:
+            name_el = li.select_one(".sectionname") or li.find("h3")
+            name = (
+                _WS.sub(" ", name_el.get_text(" ", strip=True)).strip()
+                if name_el
+                else str(li.get("id") or "").strip()
+            )
+            if not name:
+                continue
+            items: list[MaterialItem] = []
+            urls: set[str] = set()
+            for a in li.find_all("a", href=True):
+                href = a["href"].strip()
+                kind = self._kind_for_href(href)
+                if kind is None:
+                    continue
+                target = urljoin(SDO_BASE, href)
+                if target in urls:
+                    continue
+                urls.add(target)
+                item_name = self._activity_name(a)
+                if not item_name:
+                    continue
+                if kind in ("file", "url") and "/mod/" in target:
+                    target = self._resolve_module_target(target, kind) or target
+                items.append(MaterialItem(name=item_name, kind=kind, url=target))
+            sections.append(CourseSection(name=name, items=items))
+        return sections
+
+    @classmethod
+    def _kind_for_href(cls, href: str) -> str | None:
+        if "pluginfile.php" in href:
+            return "file"
+        m = re.search(r"/mod/([a-z0-9_]+)/view\.php", href)
+        return cls._MODULE_KINDS.get(m.group(1)) if m else None
+
+    @staticmethod
+    def _activity_name(a) -> str:
+        """Имя активности: instancename без служебного accesshide (« Файл»)."""
+        el = a.select_one(".instancename") or a
+        for hide in el.select(".accesshide"):
+            hide.decompose()
+        return _WS.sub(" ", el.get_text(" ", strip=True)).strip()
+
+    def _resolve_module_target(self, href: str, kind: str) -> str | None:
+        """Финальный адрес view-страницы file/url-модуля.
+
+        Moodle ведёт с view.php дальше: resource — редирект (или кнопка
+        скачивания) на pluginfile; url — редирект (или ссылка) на внешний
+        адрес. Редиректы идём вручную (follow_redirects=False у клиента),
+        чтобы не тащить в память тело файла. Разобрать не удалось — None,
+        вызывающий оставляет view.php. Мёртвая сессия — SdoAuthError.
+        """
+        url = href
+        page: httpx.Response | None = None
+        try:
+            for _ in range(3):
+                resp = self._http.get(url, follow_redirects=False)
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    page = resp
+                    break
+                location = resp.headers.get("Location")
+                if not location:
+                    break
+                url = urljoin(str(resp.url), location)
+                if "login/index.php" in url:
+                    raise SdoAuthError("Сессия СДО истекла, повторите вход.")
+                if kind == "url" and not url.startswith(SDO_BASE):
+                    return url
+                if kind == "file" and "pluginfile.php" in url:
+                    return url
+        except httpx.HTTPError:
+            return None
+        if page is None:
+            return None
+        soup = BeautifulSoup(page.content, "html.parser")
+        if kind == "url":
+            a = soup.select_one(".urlworkaround a[href]")
+            if a:
+                link = urljoin(str(page.url), a["href"].strip())
+                return None if link.startswith(SDO_BASE) else link
+            return None
+        a = (
+            soup.select_one('a[href*="pluginfile.php"][href*="mod_resource"]')
+            or soup.select_one('a[href*="pluginfile.php"]')
+        )
+        if a:
+            return urljoin(str(page.url), a["href"].strip())
+        return None
+
+    def _parse_folder_page(self, html: str) -> list[MaterialItem]:
+        """Файлы страницы mod/folder/view.php: pluginfile-ссылки mod_folder/content.
+
+        «Скачать всё» (mod_folder/downloadall) и служебные ссылки не входят;
+        файлы вложенных подпапок называются путём внутри папки.
+        """
+        soup = BeautifulSoup(html, "html.parser")
+        items: list[MaterialItem] = []
+        seen: set[str] = set()
+        for a in soup.select('a[href*="/mod_folder/content/"]'):
+            raw = a["href"].strip()
+            head, sep, query = raw.partition("?")
+            target = urljoin(SDO_BASE, unquote(head)) + (sep + query if sep else "")
+            if target in seen:
+                continue
+            seen.add(target)
+            path = self._folder_filepath(target)
+            text = _WS.sub(" ", a.get_text(" ", strip=True)).strip()
+            items.append(
+                MaterialItem(
+                    name=path if "/" in path else (text or path),
+                    kind="file",
+                    url=target,
+                )
+            )
+        return items
+
+    @staticmethod
+    def _folder_filepath(url: str) -> str:
+        """Путь файла внутри папки: после /mod_folder/content/<revision>."""
+        tail = unquote(url.split("/mod_folder/content/", 1)[1].split("?", 1)[0])
+        parts = tail.strip("/").split("/", 1)
+        if len(parts) == 2 and parts[0].isdigit():
+            return parts[1]
+        return tail.strip("/")
 
     # ------------------------------------- запись: ответы на работы (ADR-0006)
     #
