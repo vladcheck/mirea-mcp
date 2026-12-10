@@ -84,6 +84,26 @@ class DisciplineGrades:
 
 
 @dataclass
+class MaterialItem:
+    """Элемент секции курса СДО: файл, папка, внешняя ссылка или работа."""
+
+    name: str
+    kind: str  # "file" / "folder" / "url" / "work"
+    # file — pluginfile-адрес файла; url — внешняя ссылка как есть;
+    # folder — страница mod/folder (раскрывается повторным вызовом
+    # инструмента); work — страница mod/assign или mod/quiz работы.
+    url: str
+
+
+@dataclass
+class CourseSection:
+    """Секция страницы курса СДО («Материалы по дисциплине», ...)."""
+
+    name: str
+    items: list[MaterialItem] = field(default_factory=list)
+
+
+@dataclass
 class AttendanceMark:
     """Отметка посещаемости одного занятия."""
 
