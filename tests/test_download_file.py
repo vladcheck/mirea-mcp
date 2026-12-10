@@ -1,0 +1,160 @@
+"""Скачивание файлов из СДО: SdoClient.download_file — всё без сети (MockTransport).
+
+Контракт тикета #27: абсолютный путь, детерминированная перезапись,
+создание dest_dir, редирект на логин — SdoAuthError с подсказкой,
+HTTP-ошибка — не auth, относительный/абсолютный fileurl, имя файла
+Content-Disposition → basename URL → запасное.
+"""
+
+from __future__ import annotations
+
+from urllib.parse import quote
+
+import httpx
+import pytest
+
+from mirea_mcp.config import SDO_BASE
+from mirea_mcp.models import MireaMcpError, SdoAuthError
+from mirea_mcp.sdo_client import SdoClient
+
+_PDF = b"%PDF-1.4 fake-bytes"
+
+
+def _client(handler) -> SdoClient:
+    """Клиент с выставленным режимом — _ensure_mode не лезет в сеть."""
+    client = SdoClient()
+    client._mode = "oidc"
+    client._http = httpx.Client(
+        base_url=SDO_BASE,
+        timeout=5,
+        follow_redirects=False,
+        transport=httpx.MockTransport(handler),
+        headers={"User-Agent": "mirea-mcp-test"},
+    )
+    return client
+
+
+def test_download_saves_file_and_creates_dest_dir(tmp_path):
+    dest = tmp_path / "dl"  # ещё не существует
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/mod/assign/view.php"
+        return httpx.Response(
+            200,
+            headers={"content-disposition": 'attachment; filename="task-01.pdf"'},
+            content=_PDF,
+        )
+
+    path = _client(handler).download_file(
+        "https://online-edu.mirea.ru/mod/assign/view.php?id=1", dest
+    )
+
+    assert dest.is_dir()
+    assert path.is_absolute()
+    assert path == dest.resolve() / "task-01.pdf"
+    assert path.read_bytes() == _PDF
+
+
+def test_same_name_lands_on_same_path(tmp_path):
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(
+            200,
+            headers={"content-disposition": 'attachment; filename="a.pdf"'},
+            content=_PDF + bytes([calls["n"]]),
+        )
+
+    client = _client(handler)
+    url = "https://online-edu.mirea.ru/mod/assign/view.php?id=1"
+    p1 = client.download_file(url, tmp_path)
+    p2 = client.download_file(url, tmp_path)
+
+    assert p1 == p2
+    # содержимое перезаписано второй загрузкой, «(1)»-копий нет
+    assert p2.read_bytes() == _PDF + b"\x02"
+    assert list(tmp_path.iterdir()) == [p2]
+
+
+def test_login_redirect_is_auth_error_with_hint(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/login/index.php":
+            return httpx.Response(200, text="<html>login</html>")
+        return httpx.Response(303, headers={"location": "/login/index.php"})
+
+    with pytest.raises(SdoAuthError) as ei:
+        _client(handler).download_file(
+            "https://online-edu.mirea.ru/mod/resource/view.php?id=9", tmp_path
+        )
+
+    assert "mirea_auth_start" in (ei.value.hint or "")
+    assert list(tmp_path.iterdir()) == []  # ничего не сохранено
+
+
+def test_http_404_is_plain_error_not_auth(tmp_path):
+    client = _client(lambda request: httpx.Response(404, text="not found"))
+
+    with pytest.raises(MireaMcpError) as ei:
+        client.download_file("https://online-edu.mirea.ru/missing.pdf", tmp_path)
+
+    assert not isinstance(ei.value, SdoAuthError)
+    assert "404" in str(ei.value)
+
+
+def test_relative_fileurl_and_redirect_chain(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/mod/resource/view.php":
+            return httpx.Response(
+                302,
+                headers={
+                    "location": "/pluginfile.php/123/mod_resource/content/0/lect.pdf"
+                },
+            )
+        assert request.url.path == "/pluginfile.php/123/mod_resource/content/0/lect.pdf"
+        return httpx.Response(200, content=_PDF)
+
+    path = _client(handler).download_file("/mod/resource/view.php?id=1", tmp_path)
+
+    assert path.name == "lect.pdf"
+    assert path.read_bytes() == _PDF
+
+
+def test_filename_falls_back_to_url_basename(tmp_path):
+    client = _client(lambda request: httpx.Response(200, content=_PDF))
+
+    path = client.download_file(
+        "https://online-edu.mirea.ru/pluginfile.php/55/slides.pptx", tmp_path
+    )
+
+    assert path.name == "slides.pptx"
+    assert path.read_bytes() == _PDF
+
+
+def test_content_disposition_utf8_star(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={
+                "content-disposition": f"attachment; filename*=UTF-8''{quote('ЛР1.pdf')}"
+            },
+            content=_PDF,
+        )
+
+    path = _client(handler).download_file(
+        "https://online-edu.mirea.ru/a/download", tmp_path
+    )
+
+    assert path.name == "ЛР1.pdf"
+
+
+def test_deterministic_fallback_name_for_basenameless_url(tmp_path):
+    client = _client(lambda request: httpx.Response(200, content=b"x"))
+    url = "https://online-edu.mirea.ru/pluginfile.php/77/mod_folder/content/0/"
+
+    p1 = client.download_file(url, tmp_path)
+    p2 = client.download_file(url, tmp_path)
+
+    assert p1 == p2
+    assert p1.suffix == ".bin"
+    assert p1.name != ""
