@@ -30,6 +30,16 @@ class PulseLoginRequired(MireaMcpError):
 
 
 @dataclass
+class Attachment:
+    """Вложение ответа на работу (файл из submission-плагина)."""
+
+    filename: str
+    # href как сейчас парсится из a[href*="assignsubmission_file/submission_files"]
+    fileurl: str
+    filesize: int | None = None
+
+
+@dataclass
 class Work:
     """Работа по дисциплине (мероприятие текущего контроля)."""
 
@@ -42,16 +52,9 @@ class Work:
     due: str | None = None  # ISO-дедлайн
     submitted: bool | None = None  # сдано ли
     url: str | None = None
-
-
-@dataclass
-class Attachment:
-    """Вложение ответа на работу (файл из submission-плагина)."""
-
-    filename: str
-    # href как сейчас парсится из a[href*="assignsubmission_file/submission_files"]
-    fileurl: str
-    filesize: int | None = None
+    # вложения задания со страницы assign (introattachment — файлы
+    # преподавателя); пусто у работ без документов
+    assignment_attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass
@@ -66,6 +69,8 @@ class AssignTarget:
     editable: bool  # ответ сейчас принимает изменения
     due: str | None  # ISO 8601 Europe/Moscow или None
     attachments: list[Attachment] = field(default_factory=list)
+    # вложения задания (introattachment — файлы преподавателя)
+    assignment_attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass
