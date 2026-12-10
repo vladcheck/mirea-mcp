@@ -93,6 +93,8 @@ class MaterialItem:
     # folder — страница mod/folder (раскрывается повторным вызовом
     # инструмента); work — страница mod/assign или mod/quiz работы.
     url: str
+    # вложения работы (со страницы задания); у file/folder/url пусто
+    attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass
