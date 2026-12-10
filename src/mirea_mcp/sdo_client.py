@@ -32,7 +32,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -594,9 +594,25 @@ class SdoClient:
         сохранённому файлу.
         """
         self._ensure_mode()
+        parts = urlsplit(urljoin(f"{SDO_BASE}/", fileurl))
+        if "pluginfile.php" not in parts.path.split("?")[0]:
+            raise MireaMcpError(
+                f"Ожидалась ссылка на файл (…/pluginfile.php/…), получено: {fileurl}",
+                hint="Передайте прямую ссылку на файл из СДО "
+                     "(путь содержит pluginfile.php), а не страницу "
+                     "course/view.php или раздела курса.",
+            )
+        # Нормализуем путь: неэкранированные пробелы/кириллица уходят в
+        # percent-encoding, уже стоящие %XX не трогаем, query не меняем.
+        path = re.sub(
+            r"%[0-9A-Fa-f]{2}|[^%]+",
+            lambda m: (m.group(0) if m.group(0).startswith("%")
+                       else quote(m.group(0), safe="/:.-_")),
+            parts.path,
+        )
+        url = urlunsplit(parts._replace(path=path))
         dest = Path(dest_dir).expanduser().resolve()
         dest.mkdir(parents=True, exist_ok=True)
-        url = urljoin(f"{SDO_BASE}/", fileurl)
         final_url, resp = self._follow_redirects(url, max_hops=8)
         try:
             if "login/index.php" in final_url or "sso.mirea.ru" in final_url:
