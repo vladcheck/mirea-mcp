@@ -1,8 +1,10 @@
 """Инструменты СДО: дисциплины, баллы, предстоящие работы, материалы."""
 from dataclasses import asdict
+from pathlib import Path
 
 from fastmcp import FastMCP
 
+from .. import settings
 from ..models import MireaMcpError
 from ..sdo_client import SdoClient
 
@@ -104,3 +106,24 @@ def register(mcp: FastMCP) -> None:
             }
         except MireaMcpError as e:
             return {"error": str(e), "hint": e.hint}
+
+    @mcp.tool
+    def mirea_download(fileurl: str, dest_dir: str | None = None) -> dict:
+        """Скачать файл из СДО на диск и вернуть путь к нему.
+
+        Аргумент fileurl — ссылка на файл: из вложения работы
+        (Attachment.fileurl) или из списка материалов дисциплины.
+        Необязательный dest_dir — папка назначения; по умолчанию корень
+        загрузок из config.toml (downloads_dir). Файл сохраняется на диск,
+        его содержимое в ответ не попадает: возвращаются только
+        абсолютный путь (path) и имя файла (filename). Повторная загрузка
+        с тем же именем ложится по тому же пути. Без сессии — ошибка
+        аутентификации с подсказкой запустить mirea_auth_start.
+        """
+        client = _get_client()
+        dest = Path(dest_dir) if dest_dir else settings.downloads_dir()
+        try:
+            path = client.download_file(fileurl, dest)
+        except MireaMcpError as e:
+            return {"error": str(e), "hint": e.hint}
+        return {"path": str(path), "filename": path.name}

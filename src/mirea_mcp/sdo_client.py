@@ -22,13 +22,14 @@ state["sdo"]["cookies"] и переиспользуется при следую�
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urljoin
+from urllib.parse import unquote, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -476,6 +477,52 @@ class SdoClient:
                 "СДО перенаправил на страницу входа: сессия истекла.")
         resp.encoding = "utf-8"
         return resp.text
+
+    def download_file(self, fileurl: str, dest_dir: str | Path) -> Path:
+        """Скачать файл из СДО (вложение работы или материал) в dest_dir.
+
+        Ходит по cookie-сессии, как остальные GET: редиректы проходятся
+        вручную, редирект на страницу входа — SdoAuthError с подсказкой
+        (REST-токен в online-edu не работает). Тело пишется на диск
+        потоково, целиком в память не попадает. Повторная загрузка файла
+        с тем же именем ложится по тому же пути (перезапись, без
+        «(1)»-копий). Возвращает абсолютный путь к сохранённому файлу.
+        """
+        self._ensure_mode()
+        dest = Path(dest_dir).expanduser().resolve()
+        dest.mkdir(parents=True, exist_ok=True)
+        url = urljoin(f"{SDO_BASE}/", fileurl)
+
+        with self._http.stream("GET", url, follow_redirects=False) as resp:
+            current = resp
+            for _ in range(8):
+                if current.status_code not in (301, 302, 303, 307, 308):
+                    break
+                loc = current.headers.get("location")
+                current.close()
+                if not loc:
+                    break
+                current = self._http.get(
+                    urljoin(str(current.url), loc), follow_redirects=False)
+            if current.status_code in (301, 302, 303, 307, 308):
+                raise MireaMcpError(
+                    f"Не удалось скачать {url}: цепочка редиректов "
+                    "не привела к файлу.")
+            final_url = str(current.url)
+            if "login/index.php" in final_url or "sso.mirea.ru" in final_url:
+                raise SdoAuthError(
+                    "СДО перенаправил на страницу входа: сессия истекла.",
+                    hint=self._SSO_HINT,
+                )
+            if current.status_code >= 400:
+                raise MireaMcpError(
+                    f"Не удалось скачать {final_url}: "
+                    f"HTTP {current.status_code}.")
+            target = dest / _download_filename(current, final_url)
+            with open(target, "wb") as fh:
+                for chunk in current.iter_bytes():
+                    fh.write(chunk)
+        return target
 
     def _ajax(self, methodname: str, **args):
         """Вызывать AJAX-эндпоинт веб-интерфейса (как делает сам сайт)."""
@@ -1761,6 +1808,39 @@ class SdoClient:
         # отправка успешна: пин черновика сбрасываем, следующая мутация
         # получит свежий itemid, пересеянный из нового сохранённого ответа.
         self._drop_draft_pin(target.cmid)
+
+
+def _disposition_filename(disp: str | None) -> str | None:
+    """Имя файла из Content-Disposition (RFC 6266/5987) либо None."""
+    if not disp:
+        return None
+    m = re.search(r"filename\*=([^;]+)", disp)
+    if m:
+        # filename*=UTF-8''%D0%9B%D0%A01.pdf — отрезаем charset''
+        raw = m.group(1)
+        if "''" in raw:
+            raw = raw.split("''", 1)[1]
+        name = unquote(raw)
+    else:
+        m = re.search(r'filename="([^"]+)"', disp) or \
+            re.search(r"filename=([^;]+)", disp)
+        if not m:
+            return None
+        name = m.group(1).strip()
+    return Path(name).name.strip() or None
+
+
+def _download_filename(resp: httpx.Response, url: str) -> str:
+    """Имя сохраняемого файла: Content-Disposition → basename URL → запасное.
+
+    Запасное имя детерминировано: одинаковый fileurl даёт одно и то же имя.
+    """
+    name = _disposition_filename(resp.headers.get("content-disposition"))
+    if not name:
+        name = unquote(urlsplit(url).path).rsplit("/", 1)[-1]
+    if not name:
+        name = f"file-{hashlib.sha256(url.encode('utf-8')).hexdigest()[:12]}.bin"
+    return name
 
 
 def _control_from_name(name: str) -> str | None:
