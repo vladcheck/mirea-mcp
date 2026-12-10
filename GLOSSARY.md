@@ -23,3 +23,23 @@ _Avoid_: Пульс, pulse.mirea.ru
 **SDO**:
 The Moodle-based learning system (courses, grades, due works, submission drafts). Reached by reusing the **Pulse** single-sign-on cookie — the password is never sent to it.
 _Avoid_: Moodle, СДО
+
+**Work**:
+A graded task in the SDO course (контрольная, практическая работа, тест) — the unit the agent retrieves materials for and submits a solution to.
+_Avoid_: задание, assignment
+
+**Attachment**:
+A file attached to a **Work** in the SDO by the teacher — the task statement or its supporting files.
+_Avoid_: файл задания, вложение
+
+**Material**:
+A file or external link placed in a course section of the SDO outside any **Work** — lecture notes, slides, practice files.
+_Avoid_: ресурс, учебный файл, лекция
+
+**Download**:
+Saving an **Attachment** or **Material** from the SDO to a local file on disk; the result is a file path, never inline content.
+_Avoid_: выгрузка (ambiguous with upload), export
+
+**RIRA**:
+The full agent work cycle on a **Work**: Retrieve (find and download the statement and materials), Implement, Report, Attach (submit the solution back to the SDO).
+_Avoid_: полный цикл
