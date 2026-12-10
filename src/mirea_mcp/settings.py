@@ -124,10 +124,7 @@ def _set_setting(section_name: str, key: str, value: str) -> None:
 
 
 def _set_credential(key: str, value: str) -> None:
-    data = _load_toml()
-    section = data.setdefault("credentials", {})
-    section[key] = value
-    _save_toml(data)
+    _set_setting("credentials", key, value)
 
 
 def _del_credential(key: str) -> None:
