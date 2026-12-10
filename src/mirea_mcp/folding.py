@@ -1,13 +1,14 @@
-"""Общая нормализация имён для матчинга (ADR-0006, #39).
+"""Shared name normalization for matching (#39).
 
-Единая точка сопоставления запросов и названий: casefold плюс эквивалентность
-букварских «е» и «э» (аббревиатуры в СДО пишутся с «э» — ПЭПиС, а ищут «пепис»).
-Применяется на обеих сторонах — в запросе и в имени.
+One place where queries and names are compared: casefold plus
+canonicalization of the Cyrillic «е» → «э» (discipline abbreviations in
+СДО use «э» — ПЭПиС — while agents search with «е»). Applied to both
+sides, query and name alike.
 """
 
 _YE_E = str.maketrans("еэё", "ээе")
 
 
 def fold(s: str) -> str:
-    """casefold + канонизация «е»→«э» и «ё»→«е»; длина строки сохраняется."""
+    """casefold + canonicalize «е»→«э» and «ё»→«е»; length is preserved."""
     return s.casefold().translate(_YE_E)
