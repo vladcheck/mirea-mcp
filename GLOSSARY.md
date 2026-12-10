@@ -1,47 +1,47 @@
 # mirea-mcp
 
-A tool for RTU MIREA student data (SDO/Moodle and Pulse) shipped as an MCP server with a CLI shell around it.
+Инструмент для данных студента РТУ МИРЭА (СДО/Moodle и Пульс), распространяемый как MCP-сервер с CLI-оболочкой вокруг него.
 
-## Language
+## Язык
 
 **Configured**:
-The user's credentials (login email and password) are stored where the tool can read them. The precondition for **Authenticated**.
-_Avoid_: set up, installed, enabled
+Учётные данные пользователя (логин-почта и пароль) сохранены там, где инструмент может их прочитать. Предусловие для **Authenticated**.
+_Avoid_: настроен, установлен, включён
 
 **Authenticated**:
-The stored credentials are accepted by the university systems — a usable session exists. Meaningful only in the context of the running service; the CLI itself never probes it.
-_Avoid_: logged in, authorized
+Сохранённые учётные данные приняты системами университета — существует пригодная сессия. Осмысленно только в контексте работающего сервиса; сам CLI никогда это не проверяет.
+_Avoid_: вошёл, авторизован
 
 **Session**:
-A cached, reusable login for one subsystem (**Pulse** or **SDO**), persisted locally. Existence and freshness are what the MCP status tool inspects.
-_Avoid_: token, cookie jar
+Кэшированный, переиспользуемый логин для одной подсистемы (**Pulse** или **SDO**), сохраняемый локально. MCP-инструмент статуса проверяет именно существование и свежесть.
+_Avoid_: токен, cookie jar
 
 **Pulse**:
-The university's student-lifecycle system (attendance, schedule, BRS points). Login is email + password through Keycloak, sometimes with an email-OTP step.
+Система университета для студенческого жизненного цикла (посещаемость, расписание, баллы БРС). Вход — почта + пароль через Keycloak, иногда с шагом OTP-кода из письма.
 _Avoid_: Пульс, pulse.mirea.ru
 
 **SDO**:
-The Moodle-based learning system (courses, grades, due works, submission drafts). Reached by reusing the **Pulse** single-sign-on cookie — the password is never sent to it.
+Система обучения на базе Moodle (курсы, оценки, предстоящие работы, черновики ответов). Достигается переиспользованием cookie единого входа из **Pulse** — пароль туда никогда не отправляется.
 _Avoid_: Moodle, СДО
 
 **Work**:
-A graded task in the SDO course (контрольная, практическая работа, тест) — the unit the agent retrieves materials for and submits a solution to.
+Оцениваемое задание в курсе СДО (контрольная, практическая работа, тест) — единица, для которой агент находит материалы и в которую сдаёт решение.
 _Avoid_: задание, assignment
 
 **Attachment**:
-A file attached to a **Work** in the SDO by the teacher — the task statement or its supporting files.
+Файл, приложенный преподавателем к **Work** в СДО — условие задания или его вспомогательные файлы.
 _Avoid_: файл задания, вложение
 
 **Material**:
-A file or external link placed in a course section of the SDO outside any **Work** — lecture notes, slides, practice files.
+Файл или внешняя ссылка, размещённые в секции курса СДО вне какой-либо **Work** — конспекты, слайды, файлы практических работ.
 _Avoid_: ресурс, учебный файл, лекция
 
 **Download**:
-Saving an **Attachment** or **Material** from the SDO to a local file on disk; the result is a file path, never inline content.
-_Avoid_: выгрузка (ambiguous with upload), export
+Сохранение **Attachment** или **Material** из СДО в локальный файл на диске; результат — путь к файлу, никогда не содержимое в тексте.
+_Avoid_: выгрузка (двусмысленно с upload), export
 
 **RIRA**:
-The full agent work cycle on a **Work**: Retrieve (find and download the statement and materials), Implement, Report, Attach (submit the solution back to the SDO).
+Полный рабочий цикл агента над **Work**: Retrieve (найти и скачать условие и материалы), Implement, Report, Attach (сдать решение обратно в СДО).
 _Avoid_: полный цикл
 
 **Практическая работа (ПР)**:
