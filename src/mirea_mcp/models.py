@@ -93,6 +93,9 @@ class MaterialItem:
     # folder — страница mod/folder (раскрывается повторным вызовом
     # инструмента); work — страница mod/assign или mod/quiz работы.
     url: str
+    # cmid модуля из href ?id= — единственный способ разрулить папки
+    # с одинаковым именем; у прямых pluginfile-ссылок None
+    id: int | None = None
     # вложения работы (со страницы задания); у file/folder/url пусто
     attachments: list[Attachment] = field(default_factory=list)
 

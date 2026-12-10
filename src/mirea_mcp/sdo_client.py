@@ -964,38 +964,56 @@ class SdoClient:
     def folder_contents(
         self, discipline: str, folder: str
     ) -> tuple[str, str, list[MaterialItem]]:
-        """Файлы папки-материала (mod/folder) курса дисциплины."""
+        """Файлы папки-материала (mod/folder) курса дисциплины.
+
+        folder — id папки (cmid из выдачи секций) или имя-подстрока;
+        id проверяется первым и бьёт любое имя.
+        """
         course_id, course_name = self._match_course(discipline)
         folders = [
-            (item.name, item.url)
+            item
             for section in self._sections_for(course_id)
             for item in section.items
             if item.kind == "folder"
         ]
-        nf = _WS.sub(" ", folder).strip().casefold()
-        hits = [
-            (n, u)
-            for n, u in folders
-            if nf in _WS.sub(" ", n).strip().casefold()
-        ]
+
+        def listing(items: list[MaterialItem]) -> str:
+            return "\n".join(
+                f"  - [{i.id}] {i.name}" if i.id is not None else f"  - {i.name}"
+                for i in items[:10]
+            )
+
+        key = _WS.sub(" ", folder).strip()
+        id_hits = (
+            [f for f in folders if f.id is not None and str(f.id) == key]
+            if key.isdigit()
+            else []
+        )
+        if id_hits:
+            hits = id_hits
+        else:
+            nf = key.casefold()
+            hits = [
+                f for f in folders
+                if nf in _WS.sub(" ", f.name).strip().casefold()
+            ]
         if not hits:
-            listed = "\n".join(f"  - {n}" for n, _ in folders[:10])
             raise MireaMcpError(
                 f"Папка «{folder}» не найдена в курсе «{course_name}».",
-                hint="папки курса:\n" + (listed or "  (в курсе нет папок)"),
+                hint="папки курса:\n"
+                + (listing(folders) or "  (в курсе нет папок)"),
             )
         if len(hits) > 1:
-            listed = "\n".join(f"  - {n}" for n, _ in hits[:10])
             raise MireaMcpError(
                 f"Имени «{folder}» соответствуют {len(hits)} папок.",
-                hint="уточните имя папки, совпали:\n" + listed,
+                hint="уточните имя или передайте id, совпали:\n" + listing(hits),
             )
-        fname, furl = hits[0]
-        cached = self._folder_cache.get(furl)
+        found = hits[0]
+        cached = self._folder_cache.get(found.url)
         if cached is None:
-            cached = self._parse_folder_page(self._get_page(furl))
-            self._folder_cache[furl] = cached
-        return course_name, fname, cached
+            cached = self._parse_folder_page(self._get_page(found.url))
+            self._folder_cache[found.url] = cached
+        return course_name, found.name, cached
 
     def _sections_for(self, course_id: str) -> list[CourseSection]:
         cached = self._sections_cache.get(course_id)
@@ -1067,7 +1085,13 @@ class SdoClient:
                     continue
                 if kind in ("file", "url") and "/mod/" in target:
                     target = self._resolve_module_target(target, kind) or target
-                items.append(MaterialItem(name=item_name, kind=kind, url=target))
+                m = re.search(r"[?&]id=(\d+)", href)
+                items.append(MaterialItem(
+                    name=item_name,
+                    kind=kind,
+                    url=target,
+                    id=int(m.group(1)) if m else None,
+                ))
             sections.append(CourseSection(name=name, items=items))
         return sections
 
