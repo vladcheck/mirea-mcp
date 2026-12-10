@@ -26,6 +26,7 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -356,18 +357,22 @@ class SdoClient:
     def _norm_name(s: str) -> str:
         return _WS.sub(" ", s).strip().casefold()
 
-    def _course_assignments(self, course_id) -> list[dict]:
+    def _course_assignments(
+        self, course_id, html: str | None = None
+    ) -> list[dict]:
         """Страницы заданий курса: ссылка, название, срок, статус сдачи, файлы.
 
         Результат кэшируется в рамках инстанса (один вызов инструмента — один
-        проход по страницам курса).
+        проход по страницам курса). html — уже прочитанная страница курса
+        (листинг секций переиспользует свой GET, чтобы не ходить дважды).
         """
         key = str(course_id)
         if key in self._assign_cache:
             return self._assign_cache[key]
         assigns: list[dict] = []
         try:
-            html = self._get_page(f"/course/view.php?id={course_id}")
+            if html is None:
+                html = self._get_page(f"/course/view.php?id={course_id}")
         except SdoAuthError:
             self._assign_cache[key] = []
             return []
@@ -391,8 +396,8 @@ class SdoClient:
             try:
                 info.update(self._parse_assign_page(
                     self._get_page(href)))
-            except SdoAuthError:
-                pass  # страница недоступна — оставляем null'ы
+            except (SdoAuthError, httpx.HTTPError):
+                pass  # страница недоступна — оставляем null'ы и без вложений
             seen[aid] = info
         assigns = list(seen.values())
         self._assign_cache[key] = assigns
@@ -432,7 +437,12 @@ class SdoClient:
                 r"(?:Срок сдачи|Доступно до)\s*:\s*(.+?)(?:\s{2,}|Открыто|$)", dtext)
             if m:
                 due = _parse_ru_datetime(m.group(1))
-        return {"submitted": submitted, "due": due, "nfiles": nfiles}
+        return {
+            "submitted": submitted,
+            "due": due,
+            "nfiles": nfiles,
+            "attachments": SdoClient._parse_attachments(soup),
+        }
 
     def _enrich_works(self, course_id, works: list[Work]) -> None:
         """Заполнить Work.submitted/due/url по assign-страницам курса.
@@ -474,54 +484,82 @@ class SdoClient:
             raise SdoAuthError(f"HTTP {resp.status_code} для {path}")
         if "login/index.php" in str(resp.url):
             raise SdoAuthError(
-                "СДО перенаправил на страницу входа: сессия истекла.")
+                "СДО перенаправил на страницу входа: сессия истекла.",
+                hint=self._SSO_HINT,
+            )
         resp.encoding = "utf-8"
         return resp.text
+
+    def _follow_redirects(
+        self,
+        url: str,
+        max_hops: int = 8,
+        done: Callable[[str], bool] | None = None,
+    ) -> tuple[str, httpx.Response | None]:
+        """Пойти по цепочке редиректов (301/302/303/307/308) потоково.
+
+        Каждый hop запрашивается с stream=True: тело промежуточного ответа
+        в память не читается. Возвращает (финальный адрес, открытый
+        потоковый ответ) — закрыть ответ обязан вызывающий; None вместо
+        ответа — walk остановлен по done (на готовый адрес запрос ещё не
+        выполнялся). Переходы кончились (или у редиректа нет Location) —
+        MireaMcpError; редирект на страницу входа — SdoAuthError
+        с подсказкой.
+        """
+        current = url
+        for _ in range(max_hops):
+            resp = self._http.send(
+                self._http.build_request("GET", current), stream=True)
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                return str(resp.url), resp
+            location = resp.headers.get("location")
+            next_url = urljoin(str(resp.url), location) if location else None
+            resp.close()
+            if next_url is None:
+                break
+            if "login/index.php" in next_url:
+                raise SdoAuthError(
+                    "Сессия СДО истекла, повторите вход.",
+                    hint=self._SSO_HINT,
+                )
+            if done is not None and done(next_url):
+                return next_url, None
+            current = next_url
+        raise MireaMcpError(f"Цепочка редиректов не привела к файлу: {url}")
 
     def download_file(self, fileurl: str, dest_dir: str | Path) -> Path:
         """Скачать файл из СДО (вложение работы или материал) в dest_dir.
 
-        Ходит по cookie-сессии, как остальные GET: редиректы проходятся
-        вручную, редирект на страницу входа — SdoAuthError с подсказкой
-        (REST-токен в online-edu не работает). Тело пишется на диск
-        потоково, целиком в память не попадает. Повторная загрузка файла
-        с тем же именем ложится по тому же пути (перезапись, без
-        «(1)»-копий). Возвращает абсолютный путь к сохранённому файлу.
+        Ходит по cookie-сессии, как остальные GET: вся цепочка редиректов
+        проходится потоково (_follow_redirects), редирект на страницу
+        входа — SdoAuthError с подсказкой (REST-токен в online-edu не
+        работает). Тело пишется на диск потоково и целиком в память не
+        попадает — ни на промежуточных hop'ах, ни на финальной ноге.
+        Повторная загрузка файла с тем же именем ложится по тому же пути
+        (перезапись, без «(1)»-копий). Возвращает абсолютный путь к
+        сохранённому файлу.
         """
         self._ensure_mode()
         dest = Path(dest_dir).expanduser().resolve()
         dest.mkdir(parents=True, exist_ok=True)
         url = urljoin(f"{SDO_BASE}/", fileurl)
-
-        with self._http.stream("GET", url, follow_redirects=False) as resp:
-            current = resp
-            for _ in range(8):
-                if current.status_code not in (301, 302, 303, 307, 308):
-                    break
-                loc = current.headers.get("location")
-                current.close()
-                if not loc:
-                    break
-                current = self._http.get(
-                    urljoin(str(current.url), loc), follow_redirects=False)
-            if current.status_code in (301, 302, 303, 307, 308):
-                raise MireaMcpError(
-                    f"Не удалось скачать {url}: цепочка редиректов "
-                    "не привела к файлу.")
-            final_url = str(current.url)
+        final_url, resp = self._follow_redirects(url, max_hops=8)
+        try:
             if "login/index.php" in final_url or "sso.mirea.ru" in final_url:
                 raise SdoAuthError(
                     "СДО перенаправил на страницу входа: сессия истекла.",
                     hint=self._SSO_HINT,
                 )
-            if current.status_code >= 400:
+            if resp.status_code >= 400:
                 raise MireaMcpError(
                     f"Не удалось скачать {final_url}: "
-                    f"HTTP {current.status_code}.")
-            target = dest / _download_filename(current, final_url)
+                    f"HTTP {resp.status_code}.")
+            target = dest / _download_filename(resp, final_url)
             with open(target, "wb") as fh:
-                for chunk in current.iter_bytes():
+                for chunk in resp.iter_bytes():
                     fh.write(chunk)
+        finally:
+            resp.close()
         return target
 
     def _ajax(self, methodname: str, **args):
@@ -579,7 +617,7 @@ class SdoClient:
             name = _WS.sub(" ", str(course.get("fullname", ""))).strip()
             if not name:
                 continue
-            if discipline_name and discipline_name.lower() not in name.lower():
+            if discipline_name and not _discipline_in(name, discipline_name):
                 continue
             course_id = course.get("id")
             category_scores: dict[str, float] = {}
@@ -837,7 +875,7 @@ class SdoClient:
         for course in self._courses():
             name = _WS.sub(" ", str(course.get("fullname", ""))).strip()
             cid = str(course.get("id", ""))
-            if name and cid and discipline.lower() in name.lower():
+            if name and cid and _discipline_in(name, discipline):
                 matches.append((cid, name))
         if not matches:
             raise MireaMcpError(
@@ -898,8 +936,34 @@ class SdoClient:
         if cached is None:
             html = self._get_page(f"/course/view.php?id={course_id}")
             cached = self._parse_sections(html)
+            self._fill_work_attachments(course_id, cached, html)
             self._sections_cache[course_id] = cached
         return cached
+
+    def _fill_work_attachments(
+        self, course_id: str, sections: list[CourseSection], course_html: str
+    ) -> None:
+        """Вложения работ секций: файлы со страниц заданий курса.
+
+        Источник — кэшированный обход assign-страниц (_course_assignments,
+        передаём уже прочитанную страницу курса, чтобы не ходить дважды);
+        матчинг — по id= view-ссылки (тот же cmid). Страница задания
+        недоступна (не-auth ошибка) — у работы пустой список, листинг
+        в целом не падает; мёртвая сессия — SdoAuthError как раньше.
+        """
+        by_id: dict[int, dict] = {}
+        for a in self._course_assignments(course_id, course_html):
+            m = re.search(r"[?&]id=(\d+)", str(a.get("url") or ""))
+            if m:
+                by_id[int(m.group(1))] = a
+        for section in sections:
+            for item in section.items:
+                if item.kind != "work":
+                    continue
+                m = re.search(r"[?&]id=(\d+)", item.url)
+                assign = by_id.get(int(m.group(1))) if m else None
+                item.attachments = list(
+                    (assign or {}).get("attachments") or [])
 
     def _parse_sections(self, html: str) -> list[CourseSection]:
         """Разметка course/view.php: li[id^=section-] → CourseSection.
@@ -961,37 +1025,37 @@ class SdoClient:
 
         Moodle ведёт с view.php дальше: resource — редирект (или кнопка
         скачивания) на pluginfile; url — редирект (или ссылка) на внешний
-        адрес. Редиректы идём вручную (follow_redirects=False у клиента),
-        чтобы не тащить в память тело файла. Разобрать не удалось — None,
-        вызывающий оставляет view.php. Мёртвая сессия — SdoAuthError.
+        адрес. Редиректы идём через _follow_redirects — потоково, тела в
+        память не тащим; готовый адрес (внешний url / pluginfile) ловим
+        по ходу, не выполняя на него запрос. Разобрать не удалось — None,
+        вызывающий оставляет view.php. Мёртвая сессия — SdoAuthError
+        с подсказкой.
         """
-        url = href
+
+        def reached(url: str) -> bool:
+            if kind == "url":
+                return not url.startswith(SDO_BASE)
+            return "pluginfile.php" in url  # kind == "file"
+
         page: httpx.Response | None = None
+        page_url = href
         try:
-            for _ in range(3):
-                resp = self._http.get(url, follow_redirects=False)
-                if resp.status_code not in (301, 302, 303, 307, 308):
-                    page = resp
-                    break
-                location = resp.headers.get("Location")
-                if not location:
-                    break
-                url = urljoin(str(resp.url), location)
-                if "login/index.php" in url:
-                    raise SdoAuthError("Сессия СДО истекла, повторите вход.")
-                if kind == "url" and not url.startswith(SDO_BASE):
-                    return url
-                if kind == "file" and "pluginfile.php" in url:
-                    return url
-        except httpx.HTTPError:
+            page_url, page = self._follow_redirects(
+                href, max_hops=3, done=reached)
+            if page is None:  # остановились на готовом адресе
+                return page_url
+            soup = BeautifulSoup(page.content, "html.parser")
+        except SdoAuthError:
+            raise  # мёртвая сессия прерывает листинг, а не «не разобрали»
+        except (MireaMcpError, httpx.HTTPError):
             return None
-        if page is None:
-            return None
-        soup = BeautifulSoup(page.content, "html.parser")
+        finally:
+            if page is not None:
+                page.close()
         if kind == "url":
             a = soup.select_one(".urlworkaround a[href]")
             if a:
-                link = urljoin(str(page.url), a["href"].strip())
+                link = urljoin(page_url, a["href"].strip())
                 return None if link.startswith(SDO_BASE) else link
             return None
         a = (
@@ -999,7 +1063,7 @@ class SdoClient:
             or soup.select_one('a[href*="pluginfile.php"]')
         )
         if a:
-            return urljoin(str(page.url), a["href"].strip())
+            return urljoin(page_url, a["href"].strip())
         return None
 
     def _parse_folder_page(self, html: str) -> list[MaterialItem]:
@@ -1828,6 +1892,14 @@ def _disposition_filename(disp: str | None) -> str | None:
             return None
         name = m.group(1).strip()
     return Path(name).name.strip() or None
+
+
+def _discipline_in(course_name: str, query: str) -> bool:
+    """Дисциплина матчится с курсом по подстроке имени (без учёта регистра).
+
+    Общий предикат матчинга дисциплин: grades-фильтр и _match_course.
+    """
+    return query.lower() in course_name.lower()
 
 
 def _download_filename(resp: httpx.Response, url: str) -> str:

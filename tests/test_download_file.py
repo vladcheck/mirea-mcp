@@ -158,3 +158,54 @@ def test_deterministic_fallback_name_for_basenameless_url(tmp_path):
     assert p1 == p2
     assert p1.suffix == ".bin"
     assert p1.name != ""
+
+
+class _StreamSpy:
+    """Обёртка http-клиента: помнит, с каким stream= уходил каждый send."""
+
+    def __init__(self, inner: httpx.Client) -> None:
+        self._inner = inner
+        self.stream_flags: list[bool | None] = []
+
+    def build_request(self, *args, **kwargs):
+        return self._inner.build_request(*args, **kwargs)
+
+    def send(self, request, **kwargs):
+        self.stream_flags.append(kwargs.get("stream"))
+        return self._inner.send(request, **kwargs)
+
+
+def test_every_redirect_hop_is_streamed_not_buffered(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/mod/resource/view.php":
+            return httpx.Response(302, headers={"location": "/hop/one"})
+        if request.url.path == "/hop/one":
+            return httpx.Response(302, headers={"location": "/hop/lect.pdf"})
+        assert request.url.path == "/hop/lect.pdf"
+
+        def chunks():
+            yield b"%PDF"
+            yield b"-1.4 streamed"
+
+        return httpx.Response(
+            200,
+            content=chunks(),
+            headers={"content-disposition": 'attachment; filename="lect.pdf"'},
+        )
+
+    client = SdoClient()
+    client._mode = "oidc"
+    spy = _StreamSpy(httpx.Client(
+        base_url=SDO_BASE,
+        timeout=5,
+        follow_redirects=False,
+        transport=httpx.MockTransport(handler),
+    ))
+    client._http = spy  # type: ignore[assignment]
+
+    path = client.download_file("/mod/resource/view.php?id=1", tmp_path)
+
+    assert path.name == "lect.pdf"
+    assert path.read_bytes() == b"%PDF-1.4 streamed"
+    # все три hop'а — поточные: ни одного буферизованного get по цепочке
+    assert spy.stream_flags == [True, True, True]

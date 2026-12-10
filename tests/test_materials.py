@@ -15,6 +15,7 @@ from fastmcp import Client
 
 from mirea_mcp.config import SDO_BASE
 from mirea_mcp.models import (
+    Attachment,
     CourseSection,
     MaterialItem,
     MireaMcpError,
@@ -100,6 +101,15 @@ FOLDER_HTML = """<html><body>
   <li><a href="/pluginfile.php/555/mod_folder/downloadall/abc/kurs-arhiv.zip">Скачать все файлы (zip)</a></li>
   <li><a href="/mod/folder/view.php?id=2103">Назад</a></li>
 </ul>
+</div>
+</body></html>"""
+
+# Страница задания: файлы со ссылками assignsubmission_file/submission_files —
+# их _parse_attachments поднимает во вложения работы.
+ASSIGN_HTML = """<html><body>
+<div class="submissionstatustable">
+  <a href="/pluginfile.php/88/assignsubmission_file/submission_files/2201/task.pdf">task.pdf</a>
+  <a href="/pluginfile.php/88/assignsubmission_file/submission_files/2201/brief.docx">brief.docx</a>
 </div>
 </body></html>"""
 
@@ -238,13 +248,74 @@ def test_sections_fetched_once_per_client():
     assert counts["/course/view.php"] == 1
 
 
+def test_work_item_carries_assign_attachments():
+    routes = _routes(**{"/mod/assign/view.php": ASSIGN_HTML})
+    _, sections = _make_client(routes).course_sections(DISC)
+
+    kr = _item(sections, 2, "КР №1")
+    assert kr.kind == "work"
+    assert kr.attachments == [
+        Attachment(
+            filename="task.pdf",
+            fileurl=(
+                "/pluginfile.php/88/assignsubmission_file/submission_files"
+                "/2201/task.pdf"
+            ),
+        ),
+        Attachment(
+            filename="brief.docx",
+            fileurl=(
+                "/pluginfile.php/88/assignsubmission_file/submission_files"
+                "/2201/brief.docx"
+            ),
+        ),
+    ]
+    # quiz — не assign-страница, вложений нет; не-работы — тоже пустой список
+    assert _item(sections, 2, "ТР №1 (тест)").attachments == []
+    assert _item(sections, 1, "план.pdf").attachments == []
+
+
+def test_one_work_page_500_keeps_listing_intact():
+    # вторая работа вместо quiz: страница 2201 отдаёт 500, 2203 — нормальную
+    course_html = COURSE_HTML.replace("2202", "2203").replace("quiz", "assign")
+    ok_html = ASSIGN_HTML.replace("2201", "2203").replace(
+        "task.pdf", "ok.pdf"
+    ).replace("brief.docx", "spec.pdf")
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/mod/assign/view.php":
+            if "id=2201" in str(request.url):
+                return httpx.Response(500, text="boom")
+            return httpx.Response(200, text=ok_html)
+        return _handler({"/course/view.php": course_html})(request)
+
+    _, sections = _make_client(handle=handle).course_sections(DISC)
+
+    kr = _item(sections, 2, "КР №1")
+    assert kr.attachments == []  # страница упала — вложения пусты, листинг жив
+    tr = _item(sections, 2, "ТР №1 (тест)")
+    assert [a.filename for a in tr.attachments] == ["ok.pdf", "spec.pdf"]
+
+
 def test_dead_session_raises_auth_error():
     routes = {
         "/course/view.php": (302, f"{SDO_BASE}/login/index.php"),
         "/login/index.php": "<html>login</html>",
     }
-    with pytest.raises(SdoAuthError):
+    with pytest.raises(SdoAuthError) as ei:
         _make_client(routes).course_sections(DISC)
+    assert ei.value.hint and "mirea_auth_start" in ei.value.hint
+
+
+def test_dead_session_on_module_resolve_raises_auth_with_hint():
+    routes = {
+        "/course/view.php": COURSE_HTML,
+        "/mod/resource/view.php": (302, f"{SDO_BASE}/login/index.php"),
+        "/login/index.php": "<html>login</html>",
+    }
+    with pytest.raises(SdoAuthError) as ei:
+        _make_client(routes).course_sections(DISC)
+    assert ei.value.hint and "mirea_auth_start" in ei.value.hint
 
 
 def test_rest_mode_rejected():
@@ -359,6 +430,18 @@ def test_tool_lists_sections(monkeypatch):
                     f"{SDO_BASE}/pluginfile.php/1/mod_resource/content/1/lec.pdf",
                 ),
                 MaterialItem("Архив", "folder", f"{SDO_BASE}/mod/folder/view.php?id=2"),
+                MaterialItem(
+                    "КР №1",
+                    "work",
+                    f"{SDO_BASE}/mod/assign/view.php?id=3",
+                    attachments=[
+                        Attachment(
+                            "task.pdf",
+                            f"{SDO_BASE}/pluginfile.php/9/assignsubmission_file"
+                            "/submission_files/3/task.pdf",
+                        ),
+                    ],
+                ),
             ],
         )
     ]
@@ -371,6 +454,22 @@ def test_tool_lists_sections(monkeypatch):
         "name": "Лекция 1",
         "kind": "file",
         "url": f"{SDO_BASE}/pluginfile.php/1/mod_resource/content/1/lec.pdf",
+        "attachments": [],
+    }
+    assert data["sections"][0]["items"][2] == {
+        "name": "КР №1",
+        "kind": "work",
+        "url": f"{SDO_BASE}/mod/assign/view.php?id=3",
+        "attachments": [
+            {
+                "filename": "task.pdf",
+                "fileurl": (
+                    f"{SDO_BASE}/pluginfile.php/9/assignsubmission_file"
+                    "/submission_files/3/task.pdf"
+                ),
+                "filesize": None,
+            },
+        ],
     }
     assert set(data) == {"source", "course", "sections"}
 
@@ -387,7 +486,12 @@ def test_tool_folder_payload(monkeypatch):
     data = _call({"discipline": DISC, "folder": "Архив"})
     assert data["folder"] == "Архив лабораторных"
     assert data["items"] == [
-        {"name": "lab1.pdf", "kind": "file", "url": items[0].url}
+        {
+            "name": "lab1.pdf",
+            "kind": "file",
+            "url": items[0].url,
+            "attachments": [],
+        }
     ]
     assert set(data) == {"source", "course", "folder", "items"}
 
