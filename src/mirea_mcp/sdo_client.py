@@ -617,7 +617,7 @@ class SdoClient:
             name = _WS.sub(" ", str(course.get("fullname", ""))).strip()
             if not name:
                 continue
-            if discipline_name and discipline_name.lower() not in name.lower():
+            if discipline_name and not _discipline_in(name, discipline_name):
                 continue
             course_id = course.get("id")
             category_scores: dict[str, float] = {}
@@ -875,7 +875,7 @@ class SdoClient:
         for course in self._courses():
             name = _WS.sub(" ", str(course.get("fullname", ""))).strip()
             cid = str(course.get("id", ""))
-            if name and cid and discipline.lower() in name.lower():
+            if name and cid and _discipline_in(name, discipline):
                 matches.append((cid, name))
         if not matches:
             raise MireaMcpError(
@@ -1892,6 +1892,14 @@ def _disposition_filename(disp: str | None) -> str | None:
             return None
         name = m.group(1).strip()
     return Path(name).name.strip() or None
+
+
+def _discipline_in(course_name: str, query: str) -> bool:
+    """Дисциплина матчится с курсом по подстроке имени (без учёта регистра).
+
+    Общий предикат матчинга дисциплин: grades-фильтр и _match_course.
+    """
+    return query.lower() in course_name.lower()
 
 
 def _download_filename(resp: httpx.Response, url: str) -> str:
