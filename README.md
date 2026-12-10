@@ -52,6 +52,9 @@ pipx install mirea-mcp
 - Остальные настройки — `config.toml` в системной папке конфигов (platformdirs).
 - Переменные окружения `MIREA_LOGIN` / `MIREA_PASSWORD` имеют приоритет
   над сохранёнными значениями (порядок: env → keychain → файл).
+- Корень загрузок — настройка `downloads_dir` (config.toml, env
+  `MIREA_DOWNLOADS_DIR` или `mirea-mcp config set --downloads-dir`;
+  по умолчанию `~/Downloads/mirea`, порядок приоритета тот же).
 
 ## Инструменты
 
@@ -66,6 +69,8 @@ pipx install mirea-mcp
 | `mirea_attendance`  | Посещаемость по занятиям                         | —                    |
 | `mirea_schedule`    | Расписание занятий                               | —                    |
 | `mirea_plan`        | План «что сдать / что посетить» по БРС           | —                    |
+| `mirea_materials`   | Секции курса: материалы, папки, ссылки, работы   | Material             |
+| `mirea_download`    | Скачать файл СДО на диск, вернуть путь           | Download             |
 
 Инструменты записи (сдача работ):
 
