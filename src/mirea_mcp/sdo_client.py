@@ -478,7 +478,8 @@ class SdoClient:
         if resp.status_code in (301, 302, 303, 307, 308):
             location = urljoin(str(resp.url), resp.headers.get("Location", ""))
             if "login" in location:
-                raise SdoAuthError("Сессия СДО истекла, повторите вход.")
+                raise SdoAuthError(
+                    "Сессия СДО истекла, повторите вход.", hint=self._SSO_HINT)
             resp = self._http.get(location, follow_redirects=True)
         if resp.status_code >= 400:
             raise SdoAuthError(f"HTTP {resp.status_code} для {path}")
