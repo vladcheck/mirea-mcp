@@ -27,6 +27,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,9 @@ _WS = re.compile(r"\s+")
 
 class SdoClient:
     """Клиент СДО. Дисциплины, баллы и дедлайны текущего семестра."""
+
+    # Потолок параллельных GET (fan-out чтения страниц) — вежливость к Moodle.
+    _FETCH_WORKERS = 8
 
     def __init__(self, timeout: float = _TIMEOUT) -> None:
         self._http = httpx.Client(
@@ -365,6 +369,8 @@ class SdoClient:
         Результат кэшируется в рамках инстанса (один вызов инструмента — один
         проход по страницам курса). html — уже прочитанная страница курса
         (листинг секций переиспользует свой GET, чтобы не ходить дважды).
+        Страницы заданий читаются параллельно ограниченным пулом
+        (_fetch_pages), порядок результата — как на странице курса.
         """
         key = str(course_id)
         if key in self._assign_cache:
@@ -377,7 +383,8 @@ class SdoClient:
             self._assign_cache[key] = []
             return []
         soup = BeautifulSoup(html, "html.parser")
-        seen: dict[int, dict] = {}
+        pending: list[tuple[int, str, str]] = []  # (id, имя, href)
+        seen: set[int] = set()
         for a in soup.find_all("a", href=True):
             href = a["href"]
             if "/mod/assign/view.php" not in href:
@@ -391,17 +398,56 @@ class SdoClient:
             name = _WS.sub(" ", a.get_text(" ", strip=True)).strip()
             if not name:
                 continue
+            seen.add(aid)
+            pending.append((aid, name, href))
+        pages = self._fetch_pages([href for _, _, href in pending])
+        for (aid, name, href), page_html in zip(pending, pages, strict=True):
             info: dict = {"id": aid, "name": name,
                           "url": urljoin(SDO_BASE, href)}
-            try:
-                info.update(self._parse_assign_page(
-                    self._get_page(href)))
-            except (SdoAuthError, httpx.HTTPError):
-                pass  # страница недоступна — оставляем null'ы и без вложений
-            seen[aid] = info
-        assigns = list(seen.values())
+            if page_html is not None:
+                # страница недоступна — оставляем null'ы и без вложений
+                info.update(self._parse_assign_page(page_html))
+            assigns.append(info)
         self._assign_cache[key] = assigns
         return assigns
+
+    def _fetch_pages(self, paths: list[str]) -> list[str | None]:
+        """Прочитать страницы параллельно, ограниченным пулом потоков.
+
+        httpx.Client потокобезопасен; потолок _FETCH_WORKERS — вежливость
+        к Moodle. Порядок результата совпадает с порядком paths. Страница
+        недоступна — None на её месте (включая мёртвую сессию: решение —
+        за вызывающим).
+        """
+        if len(paths) < 2:
+            return [self._fetch_one(path) for path in paths]
+        with ThreadPoolExecutor(
+            max_workers=min(self._FETCH_WORKERS, len(paths))
+        ) as pool:
+            return list(pool.map(self._fetch_one, paths))
+
+    def _fetch_one(self, path: str) -> str | None:
+        try:
+            return self._get_page(path)
+        except (SdoAuthError, httpx.HTTPError):
+            return None
+
+    def _prefetch_grade_pages(
+        self, course_ids: list
+    ) -> list[tuple[str | None, str | None]]:
+        """Отчёт БРС и страница курса для каждого курса — параллельно.
+
+        Один ограниченный пул на все входные страницы (по две на курс),
+        чтобы дальше по курсам идти без сетевых ожиданий. Недоступная
+        страница — None: вызывающий запросит её сам и получит прежнюю
+        ошибку (или честные null'ы).
+        """
+        paths: list[str] = []
+        for cid in course_ids:
+            paths.append(f"/grade/report/user/index.php?id={cid}")
+            paths.append(f"/course/view.php?id={cid}")
+        pages = self._fetch_pages(paths)
+        return [(pages[i], pages[i + 1]) for i in range(0, len(pages), 2)]
 
     @staticmethod
     def _parse_assign_page(html: str) -> dict:
@@ -444,13 +490,16 @@ class SdoClient:
             "attachments": SdoClient._parse_attachments(soup),
         }
 
-    def _enrich_works(self, course_id, works: list[Work]) -> None:
+    def _enrich_works(
+        self, course_id, works: list[Work], html: str | None = None
+    ) -> None:
         """Заполнить Work.submitted/due/url по assign-страницам курса.
 
         Маппинг по нормализованному имени (casefold + вложенность) в пределах
         одного курса; без уверенного матча work не трогается (честные null).
+        html — уже прочитанная страница курса (см. _course_assignments).
         """
-        assigns = self._course_assignments(course_id)
+        assigns = self._course_assignments(course_id, html=html)
         if not assigns:
             return
         used: set[int] = set()
@@ -612,14 +661,27 @@ class SdoClient:
 
     def _grades_for(self, discipline_name: str | None) -> list[DisciplineGrades]:
         self._ensure_mode()
-        courses = self._courses()
-        result: list[DisciplineGrades] = []
-        for course in courses:
+        selected: list[tuple[dict, str]] = []
+        for course in self._courses():
             name = _WS.sub(" ", str(course.get("fullname", ""))).strip()
             if not name:
                 continue
             if discipline_name and not _discipline_in(name, discipline_name):
                 continue
+            selected.append((course, name))
+        if not selected:
+            return []
+        entries: list[tuple[str | None, str | None]]
+        if self._mode == "rest":
+            entries = [(None, None)] * len(selected)
+        else:
+            # входные страницы (отчёт БРС + курс) — одним ограниченным пулом
+            entries = self._prefetch_grade_pages(
+                [c.get("id") for c, _ in selected])
+        result: list[DisciplineGrades] = []
+        for (course, name), (report_html, course_html) in zip(
+            selected, entries, strict=True
+        ):
             course_id = course.get("id")
             category_scores: dict[str, float] = {}
             official_sb: float | None = None
@@ -630,8 +692,8 @@ class SdoClient:
                 ]
             else:
                 works, category_scores, official_sb = self._browser_works(
-                    course_id)
-                self._enrich_works(course_id, works)
+                    course_id, html=report_html)
+                self._enrich_works(course_id, works, html=course_html)
             sb = official_sb
             if sb is None:
                 sb = sum(
@@ -714,9 +776,12 @@ class SdoClient:
     def _is_aggregate_name(cls, name: str) -> bool:
         return name.strip().lower() in cls._AGGREGATE_NAMES
 
-    def _browser_works(self, course_id) -> tuple[list[Work], dict[str, float], float | None]:
+    def _browser_works(
+        self, course_id, html: str | None = None
+    ) -> tuple[list[Work], dict[str, float], float | None]:
         """Работы, баллы БРС-категорий и официальная «Сумма баллов» (None если нет строки)."""
-        html = self._get_page(f"/grade/report/user/index.php?id={course_id}")
+        if html is None:
+            html = self._get_page(f"/grade/report/user/index.php?id={course_id}")
         soup = BeautifulSoup(html, "html.parser")
         table = soup.find("table", class_="user-grade")
         if table is None:
