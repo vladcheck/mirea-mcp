@@ -40,6 +40,7 @@ from bs4 import BeautifulSoup
 
 from . import state
 from .config import SDO_BASE, SDO_TOKEN_OVERRIDE
+from .folding import fold
 from .models import (
     AssignTarget,
     Attachment,
@@ -360,7 +361,7 @@ class SdoClient:
 
     @staticmethod
     def _norm_name(s: str) -> str:
-        return _WS.sub(" ", s).strip().casefold()
+        return fold(_WS.sub(" ", s).strip())
 
     def _course_assignments(
         self, course_id, html: str | None = None
@@ -2029,7 +2030,7 @@ def _discipline_in(course_name: str, query: str) -> bool:
 
     Общий предикат матчинга дисциплин: grades-фильтр и _match_course.
     """
-    return query.lower() in course_name.lower()
+    return fold(query) in fold(course_name)
 
 
 def _download_filename(resp: httpx.Response, url: str) -> str:

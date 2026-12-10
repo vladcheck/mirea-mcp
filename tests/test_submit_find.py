@@ -171,8 +171,25 @@ def test_worktype_expansion(patched):
 
 def test_all_tokens_required(patched):
     patched()
-    assert submit_tools._fuzzy_candidates("ПЕПиС ЛР4")["candidates"] == []
+    # «пепис» находит дисциплину (е↔э эквивалентны), «лр4» сужает до пар
+    # работ с четвёркой; несуществующий токен по-прежнему исключает всё.
+    assert _titles(submit_tools._fuzzy_candidates("ПЕПиС ЛР4")) == [
+        "Лабораторная работа 3-4 (2)",
+        "Лабораторная работа 7-8 (4)",
+    ]
     assert submit_tools._fuzzy_candidates("несуществующее ЛР4")["candidates"] == []
+
+
+def test_pepis_found_with_ye_variants(patched):
+    """«ПЭПиС» пишется с «э», ищут «пепис» с «е» — эквивалентны (#39)."""
+    patched()
+    for query in ("пепис", "ПЕПИС", "ПеПиС", "пэпис", "ПЭПИС"):
+        result = submit_tools._fuzzy_candidates(query)
+        assert result["candidates"], query
+        assert all(
+            c["discipline"].startswith("Программирование электронных приборов")
+            for c in result["candidates"]
+        )
 
 
 def test_work_without_url_excluded(patched):

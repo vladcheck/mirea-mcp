@@ -375,6 +375,19 @@ def test_discipline_not_found():
         _make_client(_routes()).course_sections("Ничего такого")
 
 
+def test_discipline_matches_ye_for_ye_variant():
+    """«е» и «э» эквивалентны при матчинге дисциплины, в любом регистре (#39)."""
+    assert _make_client(_routes()).course_sections("программная инженерия")[0] == DISC
+    assert _make_client(_routes()).course_sections("ПРОГРАММНАЯ ИНЖЕНЕРИЯ")[0] == DISC
+
+
+def test_discipline_pepis_fixture():
+    """Фикстура ПЭПиС: запрос «пепис» резолвит курс с «э» (#39)."""
+    pepis = "Программирование электронных приборов и систем (ПЭПиС)_Зачет"
+    client = _make_client(_routes(), courses=[{"id": 7, "fullname": pepis}])
+    assert client.course_sections("пепис")[0] == pepis
+
+
 def test_discipline_ambiguous():
     courses = [
         {"id": 1, "fullname": "Программная инженерия (поток 1)"},
