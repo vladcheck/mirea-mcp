@@ -53,7 +53,6 @@ def _root(
         typer.Option(
             "--version",
             callback=_version_callback,
-            is_flag=True,
             help="Print version and exit.",
         ),
     ] = None,
