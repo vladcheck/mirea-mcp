@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/vladcheck/mirea-mcp/compare/v0.3.0...v0.4.0) (2026-12-12)
+
+
+### Features
+
+* list MCP tools in --help output ([882748d](https://github.com/vladcheck/mirea-mcp/commit/882748deb7989cc815f1b7775d0b498c6d02318c))
+
 ## [0.3.0](https://github.com/vladcheck/mirea-mcp/compare/v0.2.2...v0.3.0) (2026-12-10)
 
 
