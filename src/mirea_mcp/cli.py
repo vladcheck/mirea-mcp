@@ -8,8 +8,24 @@ import typer
 
 from mirea_mcp import server, settings
 
+
+def _tools_help() -> str:
+    """Name + first docstring line for every MCP tool the server exposes."""
+    import asyncio
+
+    tools = asyncio.run(server.mcp.list_tools())
+    bullets = []
+    for tool in tools:
+        summary = (tool.description or "").strip().splitlines()
+        bullets.append(f"- {tool.name} — {summary[0] if summary else ''}")
+    return "MCP tools (exposed via `mirea-mcp serve`):\n\n" + "\n".join(bullets)
+
+
 app = typer.Typer(
-    help="MCP server for RTU MIREA student data (SDO + Pulse).",
+    help=(
+        "MCP server for RTU MIREA student data (SDO + Pulse).\n\n"
+        + _tools_help()
+    ),
 )
 
 

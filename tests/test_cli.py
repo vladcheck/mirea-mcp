@@ -60,6 +60,20 @@ def test_version() -> None:
     assert result.exit_code == 0
     assert result.output.startswith("mirea-mcp ")
 
+def test_help_lists_mcp_tools() -> None:
+    result = runner.invoke(cli.app, ["--help"])
+    assert result.exit_code == 0
+    assert "MCP tools (exposed via" in result.output
+    assert "mirea_status" in result.output
+    assert "Проверить состояние подключения" in result.output
+    assert "mirea_submit_find" in result.output
+
+
+def test_bare_help_lists_mcp_tools() -> None:
+    result = runner.invoke(cli.app, [])
+    assert result.exit_code == 0
+    assert "mirea_status" in result.output
+
 
 # --- config show ---------------------------------------------------------
 
