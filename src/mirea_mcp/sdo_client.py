@@ -44,6 +44,7 @@ from .folding import fold
 from .models import (
     AssignTarget,
     Attachment,
+    CourseFile,
     CourseSection,
     DisciplineGrades,
     MaterialItem,
@@ -72,6 +73,10 @@ class SdoClient:
 
     # Потолок параллельных GET (fan-out чтения страниц) — вежливость к Moodle.
     _FETCH_WORKERS = 8
+    # course_files: потолки раскрытия папок — глубина вложенности и число
+    # fetch-запросов на вызов (папки Moodle мелкие, страница папки = 1 запрос).
+    _FOLDER_DEPTH_CAP = 3
+    _FOLDER_FETCH_CAP = 20
 
     def __init__(self, timeout: float = _TIMEOUT) -> None:
         self._http = httpx.Client(
@@ -1036,11 +1041,60 @@ class SdoClient:
                 hint="уточните имя или передайте id, совпали:\n" + listing(hits),
             )
         found = hits[0]
-        cached = self._folder_cache.get(found.url)
+        return course_name, found.name, self._folder_page_items(found.url)
+
+    def _folder_page_items(self, url: str) -> list[MaterialItem]:
+        """Файлы страницы mod/folder по её url (общий _folder_cache)."""
+        cached = self._folder_cache.get(url)
         if cached is None:
-            cached = self._parse_folder_page(self._get_page(found.url))
-            self._folder_cache[found.url] = cached
-        return course_name, found.name, cached
+            cached = self._parse_folder_page(self._get_page(url))
+            self._folder_cache[url] = cached
+        return cached
+
+    def course_files(self, discipline: str) -> tuple[str, list[CourseFile]]:
+        """Все скачиваемые файлы дисциплины одним вызовом (плоский список).
+
+        Базовый путь файла — имя секции; папки-материалы раскрываются по
+        url своей страницы (один запрос на папку, общий кэш с
+        folder_contents; одноимённые папки различаются сами собой — у
+        каждой свой url, имя папки идёт в путь файла). Подпапки парсер
+        уже развернул в файлы с путём в имени; рекурсия по folder-элементам
+        внутри содержимого — на случай смены разметки, с потолками:
+        глубина _FOLDER_DEPTH_CAP, не больше _FOLDER_FETCH_CAP запросов
+        на вызов. Dedupe по url: файл, доступный из двух мест, остаётся
+        с первым путём. Недоступная папка (HTTP/сеть) пропускается,
+        листинг не падает; мёртвая сессия падает раньше — на странице
+        курса.
+        """
+        course_id, name = self._match_course(discipline)
+        files: list[CourseFile] = []
+        seen: set[str] = set()
+        fetched = 0
+
+        def walk(items: list[MaterialItem], path: str, depth: int) -> None:
+            nonlocal fetched
+            for item in items:
+                if item.kind == "file":
+                    if item.url not in seen:
+                        seen.add(item.url)
+                        files.append(
+                            CourseFile(name=item.name, url=item.url, path=path)
+                        )
+                    continue
+                if item.kind != "folder" or depth >= self._FOLDER_DEPTH_CAP:
+                    continue
+                if fetched >= self._FOLDER_FETCH_CAP:
+                    break
+                fetched += 1
+                try:
+                    contents = self._folder_page_items(item.url)
+                except (MireaMcpError, httpx.HTTPError):
+                    continue
+                walk(contents, f"{path} / {item.name}", depth + 1)
+
+        for section in self._sections_for(course_id):
+            walk(section.items, section.name, 0)
+        return name, files
 
     def _sections_for(self, course_id: str) -> list[CourseSection]:
         cached = self._sections_cache.get(course_id)

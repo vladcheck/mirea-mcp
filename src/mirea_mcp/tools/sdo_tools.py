@@ -111,6 +111,30 @@ def register(mcp: FastMCP) -> None:
             return {"error": str(e), "hint": e.hint}
 
     @mcp.tool
+    def mirea_course_files(discipline: str) -> dict:
+        """Все скачиваемые файлы дисциплины одним вызовом (#38).
+
+        Аргумент discipline — имя (или его часть) дисциплины. Возвращает
+        course и files: у каждого файла name, url (pluginfile-адрес,
+        годен для mirea_download) и path — секция и цепочка папок через
+        « / » (например, «Материалы по дисциплине / Практические
+        занятия»). Файл вне папок получает путь из имени секции;
+        вложенные подпапки видны в имени файла; одноимённые файлы и
+        папки различаются путём. Недоступная папка пропускается —
+        листинг в целом не падает.
+        """
+        client = _get_client()
+        try:
+            course, files = client.course_files(discipline)
+            return {
+                "source": client.source,
+                "course": course,
+                "files": [asdict(f) for f in files],
+            }
+        except MireaMcpError as e:
+            return {"error": str(e), "hint": e.hint}
+
+    @mcp.tool
     def mirea_download(fileurl: str, dest_dir: str | None = None) -> dict:
         """Скачать файл из СДО на диск и вернуть путь к нему.
 
