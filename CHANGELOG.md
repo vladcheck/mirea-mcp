@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/vladcheck/mirea-mcp/compare/v0.4.0...v0.5.0) (2026-12-17)
+
+
+### Features
+
+* list all downloadable course files in one call ([c81eafa](https://github.com/vladcheck/mirea-mcp/commit/c81eafaf5292baed8f7bd614f77b36e17a9036dc))
+
 ## [0.4.0](https://github.com/vladcheck/mirea-mcp/compare/v0.3.0...v0.4.0) (2026-12-12)
 
 
